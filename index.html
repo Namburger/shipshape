@@ -187,6 +187,95 @@
       flex-wrap: wrap;
     }
 
+    .season-select {
+      appearance: none;
+      -webkit-appearance: none;
+      background: var(--bg-card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.48rem 2rem 0.48rem 0.75rem;
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+      max-width: 250px;
+      text-overflow: ellipsis;
+      background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%),
+        linear-gradient(135deg, var(--text-muted) 50%, transparent 50%);
+      background-position: calc(100% - 14px) 50%, calc(100% - 9px) 50%;
+      background-size: 5px 5px, 5px 5px;
+      background-repeat: no-repeat;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .season-select:hover,
+    .season-select:focus {
+      border-color: var(--brand);
+      outline: none;
+    }
+
+    .season-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.7rem;
+    }
+
+    .season-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.85rem;
+      flex-wrap: wrap;
+      padding: 0.9rem 1rem;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      transition: border-color 0.15s ease;
+    }
+
+    .season-card.active {
+      border-color: var(--brand);
+      background: var(--current-week-bg);
+    }
+
+    .season-card-info {
+      flex: 1;
+      min-width: 200px;
+    }
+
+    .season-card-title {
+      font-weight: 700;
+      font-size: 0.96rem;
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      flex-wrap: wrap;
+    }
+
+    .season-card-meta {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      margin-top: 0.2rem;
+    }
+
+    .season-card-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      flex-wrap: wrap;
+    }
+
+    .vault-backup-bar {
+      margin-top: 1.15rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+
     .brand {
       display: flex;
       align-items: center;
@@ -1519,6 +1608,8 @@
 
   <!-- Hidden file input for uploading PDF -->
   <input type="file" id="planFileInput" accept="application/pdf,.pdf" style="display: none;" />
+  <!-- Hidden file input for importing Vault backup JSON -->
+  <input type="file" id="vaultImportInput" accept="application/json,.json" style="display: none;" />
 
   <main class="container">
     <!-- PASSCODE GATE: Shown when the server is secured with APP_PASSWORD and user is locked -->
@@ -1798,6 +1889,34 @@
     </div>
   </main>
 
+  <!-- Dialog: Manage Training Seasons (IndexedDB Local Vault) -->
+  <dialog id="seasonsDialog" style="width: min(680px, 95vw);">
+    <div class="dialog-header">
+      <div>
+        <strong style="font-size: 1.05rem;">🗂️ Training Seasons</strong>
+        <div style="font-size: 0.76rem; color: var(--text-muted); margin-top: 0.1rem;">
+          Stored locally in your browser (survives server restarts)
+        </div>
+      </div>
+      <div style="display:flex; align-items:center; gap:0.5rem;">
+        <button class="btn btn-strava" type="button" onclick="document.getElementById('planFileInput').click()">＋ Upload PDF</button>
+        <button class="btn" id="btnCloseSeasonsDialog" type="button">✕ Close</button>
+      </div>
+    </div>
+    <div class="dialog-body" style="padding: 1.1rem;">
+      <div id="seasonsList" class="season-list"></div>
+      <div class="vault-backup-bar">
+        <div style="font-size: 0.78rem; color: var(--text-muted);">
+          Transfer or back up your saved training plans across devices:
+        </div>
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+          <button class="btn" type="button" onclick="exportVaultBackup()">💾 Export Backup</button>
+          <button class="btn" type="button" onclick="document.getElementById('vaultImportInput').click()">📥 Import Backup</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
   <!-- Dialog: Uploaded training plan PDF -->
   <dialog id="planPdfDialog" style="width: min(1040px, 94vw);">
     <div class="dialog-header">
@@ -1873,12 +1992,15 @@
 
   <script>
     const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    let _activePdfBlobUrl = null;
     let appState = {
       configured: false,
       authenticated: false,
       athlete: null,
       synced_at: null,
       activities: [],
+      seasons: [],
+      activeSeasonId: null,
       plan_uploaded: false,
       uploaded_filename: null,
       uploaded_at: null,
@@ -1892,6 +2014,707 @@
       expandedMobileWeeks: null,
       expandedCalendarWeeks: null
     };
+
+    /* =========================================================================
+     * Zero-Dependency Client-Side Ship Shape PDF Parser
+     * 1-to-1 port of strap/pdf_parser.py using browser-native DecompressionStream
+     * ========================================================================= */
+    const PDF_MONTH_MAP = {
+      jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+      jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12
+    };
+
+    const PDF_BOILERPLATE_LINES = [
+      "Plus 1 mi warmup, 1 mi cool down",
+      "and count as Easy miles",
+      "All weeks start",
+      "with Monday",
+      "(3WO=Tue,Thur,Sat. workouts)"
+    ];
+
+    function _unescapePdfString(raw) {
+      const escapes = { n: "\n", r: "\r", t: "\t", b: "\b", f: "\f", "(": "(", ")": ")", "\\": "\\" };
+      let out = "";
+      for (let i = 0; i < raw.length; i++) {
+        const ch = raw[i];
+        if (ch === "\\") {
+          i++;
+          if (i >= raw.length) break;
+          const esc = raw[i];
+          if (esc in escapes) {
+            out += escapes[esc];
+          } else if (esc === "\r" || esc === "\n") {
+            if (esc === "\r" && i + 1 < raw.length && raw[i + 1] === "\n") i++;
+          } else if (esc >= "0" && esc <= "7") {
+            let oct = esc;
+            for (let k = 0; k < 2; k++) {
+              if (i + 1 < raw.length && raw[i + 1] >= "0" && raw[i + 1] <= "7") {
+                i++;
+                oct += raw[i];
+              } else {
+                break;
+              }
+            }
+            out += String.fromCharCode(parseInt(oct, 8));
+          } else {
+            out += esc;
+          }
+        } else {
+          out += ch;
+        }
+      }
+      return out;
+    }
+
+    async function _decompressDeflateBytes(bytes) {
+      if (typeof DecompressionStream === "undefined") {
+        throw new Error("This browser does not support native DecompressionStream.");
+      }
+      const ds = new DecompressionStream("deflate");
+      const writer = ds.writable.getWriter();
+      writer.write(bytes).catch(() => {});
+      writer.close().catch(() => {});
+      const reader = ds.readable.getReader();
+      const chunks = [];
+      let total = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        total += value.byteLength;
+      }
+      const merged = new Uint8Array(total);
+      let offset = 0;
+      for (const c of chunks) {
+        merged.set(c, offset);
+        offset += c.byteLength;
+      }
+      return merged;
+    }
+
+    async function _extractPdfStreams(pdfBytes) {
+      const latin1 = new TextDecoder("iso-8859-1");
+      const rawStr = latin1.decode(pdfBytes);
+      const streams = [];
+      const streamRe = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+      let match;
+      while ((match = streamRe.exec(rawStr)) !== null) {
+        const startOffset = match.index + match[0].indexOf("\n") + 1;
+        const payloadStr = match[1];
+        const payloadBytes = pdfBytes.subarray(startOffset, startOffset + payloadStr.length);
+        let decoded = null;
+        try {
+          const inflated = await _decompressDeflateBytes(payloadBytes);
+          decoded = latin1.decode(inflated);
+        } catch (_) {
+          if (payloadStr.includes("BT") && payloadStr.includes("ET")) {
+            decoded = payloadStr;
+          }
+        }
+        if (decoded && (decoded.includes("BT") || decoded.includes(" re"))) {
+          streams.push(decoded);
+        }
+      }
+      return streams;
+    }
+
+    function _extractSpansAndRects(streams) {
+      const spans = [];
+      const rects = [];
+      const tmRe = /(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+Tm$/;
+      const tdRe = /(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+T[dD]$/;
+      const tlRe = /(-?\d+(?:\.\d+)?)\s+TL$/;
+      const rectRe = /(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+re\b/g;
+      const btRe = /BT([\s\S]*?)ET/g;
+      const litRe = /\(((?:\\.|[^\\)])*)\)/g;
+
+      for (const stream of streams) {
+        let rm;
+        rectRe.lastIndex = 0;
+        while ((rm = rectRe.exec(stream)) !== null) {
+          rects.push([parseFloat(rm[1]), parseFloat(rm[2]), parseFloat(rm[3]), parseFloat(rm[4])]);
+        }
+
+        let bt;
+        btRe.lastIndex = 0;
+        while ((bt = btRe.exec(stream)) !== null) {
+          let x = 0.0;
+          let y = 0.0;
+          let leading = 0.0;
+          const lines = bt[1].split(/\r?\n/);
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line) continue;
+            const mTm = tmRe.exec(line);
+            if (mTm) {
+              x = parseFloat(mTm[5]);
+              y = parseFloat(mTm[6]);
+              continue;
+            }
+            const mTd = tdRe.exec(line);
+            if (mTd) {
+              x += parseFloat(mTd[1]);
+              y += parseFloat(mTd[2]);
+              if (line.endsWith("TD")) leading = -parseFloat(mTd[2]);
+              continue;
+            }
+            const mTl = tlRe.exec(line);
+            if (mTl) {
+              leading = parseFloat(mTl[1]);
+              continue;
+            }
+            if (line === "T*") {
+              y -= leading;
+              continue;
+            }
+            if (line.endsWith("TJ") || line.endsWith("Tj") || line.endsWith("'")) {
+              if (line.endsWith("'")) y -= leading;
+              litRe.lastIndex = 0;
+              let part;
+              let text = "";
+              while ((part = litRe.exec(line)) !== null) {
+                text += _unescapePdfString(part[1]);
+              }
+              if (text.trim()) {
+                spans.push([x, y, text]);
+              }
+            }
+          }
+        }
+      }
+      return { spans, rects };
+    }
+
+    function _pdfGroupCellLines(cellSpans) {
+      const ordered = [...cellSpans].sort((a, b) => {
+        const dy = Math.round(b[1] * 10) - Math.round(a[1] * 10);
+        return dy !== 0 ? dy : a[0] - b[0];
+      });
+      const lines = [];
+      let currentY = null;
+      for (const [, y, text] of ordered) {
+        const cleaned = text.replace(/\s+/g, " ").trim();
+        if (!cleaned) continue;
+        if (currentY === null || Math.abs(y - currentY) > 2.5) {
+          lines.push(cleaned);
+          currentY = y;
+        } else {
+          lines[lines.length - 1] = `${lines[lines.length - 1]} ${cleaned}`;
+        }
+      }
+      return lines;
+    }
+
+    function _pdfNormalizePace(paceStr) {
+      const parts = paceStr.trim().split(":");
+      if (parts.length === 3 && parts[0] === "0") {
+        return `${String(parseInt(parts[1], 10)).padStart(2, "0")}:${String(parseInt(parts[2], 10)).padStart(2, "0")}`;
+      }
+      if (parts.length === 2) {
+        return `${String(parseInt(parts[0], 10)).padStart(2, "0")}:${String(parseInt(parts[1], 10)).padStart(2, "0")}`;
+      }
+      return paceStr.trim();
+    }
+
+    function _pdfNormalizeFullTime(timeStr) {
+      const parts = timeStr.trim().split(":").map(p => p.trim());
+      if (parts.length === 3) {
+        return `${parseInt(parts[0], 10)}:${String(parseInt(parts[1], 10)).padStart(2, "0")}:${String(parseInt(parts[2], 10)).padStart(2, "0")}`;
+      }
+      if (parts.length === 2) {
+        return `0:${String(parseInt(parts[0], 10)).padStart(2, "0")}:${String(parseInt(parts[1], 10)).padStart(2, "0")}`;
+      }
+      return timeStr.trim();
+    }
+
+    function _pdfFormatUtcYMD(d) {
+      const y = d.getUTCFullYear();
+      const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+      const day = String(d.getUTCDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
+    }
+
+    function _pdfMakeUtcDate(year, month, day) {
+      const d = new Date(Date.UTC(year, month - 1, day));
+      if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month - 1 || d.getUTCDate() !== day) {
+        return null;
+      }
+      return d;
+    }
+
+    function _pdfParseCreatedDate(text) {
+      const m = text.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+      if (m) {
+        const d = _pdfMakeUtcDate(parseInt(m[3], 10), parseInt(m[1], 10), parseInt(m[2], 10));
+        if (d) return _pdfFormatUtcYMD(d);
+      }
+      return getTodayYMD();
+    }
+
+    function _pdfResolveDayMonth(day, monthAbbr, anchorUtcDate) {
+      const month = PDF_MONTH_MAP[monthAbbr.slice(0, 3).toLowerCase()];
+      const anchorYear = anchorUtcDate.getUTCFullYear();
+      for (const year of [anchorYear, anchorYear + 1]) {
+        const cand = _pdfMakeUtcDate(year, month, day);
+        if (!cand) continue;
+        const diffDays = Math.round((cand.getTime() - anchorUtcDate.getTime()) / 86400000);
+        if (diffDays >= -14) return cand;
+      }
+      return _pdfMakeUtcDate(anchorYear, month, day) || anchorUtcDate;
+    }
+
+    function _pdfStripBoilerplate(lines) {
+      return lines.filter(line => {
+        const t = line.trim();
+        return t && !PDF_BOILERPLATE_LINES.includes(t);
+      }).map(l => l.trim());
+    }
+
+    function _pdfCleanNumber(val) {
+      const rounded = Math.round(val * 100) / 100;
+      return rounded === Math.trunc(rounded) ? Math.trunc(rounded) : rounded;
+    }
+
+    function _pdfParseEasyDay(lines) {
+      const joined = lines.join(" ");
+      const distM = joined.match(/([\d.]+)\s*miles?/i);
+      const paceM = joined.match(/@\s*(\d+:\d{2}(?::\d{2})?)/);
+      const distance = distM ? _pdfCleanNumber(parseFloat(distM[1])) : 0;
+      const rawPace = paceM ? paceM[1] : "";
+      return {
+        type: "Easy",
+        distance_mi: distance,
+        target_pace: rawPace ? _pdfNormalizePace(rawPace) : null,
+        description: joined.replace(/\s+/g, " ").trim()
+      };
+    }
+
+    function _pdfParseTuesdaySpeed(rawLines) {
+      const lines = _pdfStripBoilerplate(rawLines);
+      const joined = lines.join(" ").replace(/\s+/g, " ").trim();
+
+      const repM = joined.match(/(\d+)\s*[xX]\s*(\d+)\s*m\s*@\s*(\d+:\d{2}(?::\d{2})?)/);
+      if (repM) {
+        const reps = parseInt(repM[1], 10);
+        const meters = parseInt(repM[2], 10);
+        const paceNorm = _pdfNormalizePace(repM[3]);
+        const workoutMi = _pdfCleanNumber((reps * meters) / 1600.0);
+        const targetPace = meters === 1600 ? paceNorm : `${paceNorm}/${meters}m`;
+        return {
+          type: "Speed Work",
+          workout_mi: workoutMi,
+          warmup_cooldown_mi: 2.0,
+          total_mi: _pdfCleanNumber(workoutMi + 2.0),
+          target_pace: targetPace,
+          description: joined
+        };
+      }
+
+      const stepRe = /(\d+)\s*m\s*@\s*(\d+:\d{2}(?::\d{2})?)/g;
+      const stepMatches = [];
+      let sm;
+      while ((sm = stepRe.exec(joined)) !== null) {
+        stepMatches.push([parseInt(sm[1], 10), sm[2]]);
+      }
+      if (stepMatches.length > 0) {
+        const totalMeters = stepMatches.reduce((s, [m]) => s + m, 0);
+        const workoutMi = _pdfCleanNumber(totalMeters / 1600.0);
+        const milePaces = stepMatches.filter(([m]) => m === 1600).map(([, p]) => _pdfNormalizePace(p));
+        const targetPace = milePaces.length > 0 ? milePaces[0] : null;
+        const desc = lines.map(l => l.trim()).filter(Boolean).join(", ");
+        return {
+          type: "Speed Work",
+          workout_mi: workoutMi,
+          warmup_cooldown_mi: 2.0,
+          total_mi: _pdfCleanNumber(workoutMi + 2.0),
+          target_pace: targetPace,
+          description: desc
+        };
+      }
+
+      const distM = joined.match(/([\d.]+)\s*miles?/i);
+      const paceM = joined.match(/@\s*(\d+:\d{2}(?::\d{2})?)/);
+      const workoutMi = distM ? _pdfCleanNumber(parseFloat(distM[1])) : 0;
+      const targetPace = paceM ? _pdfNormalizePace(paceM[1]) : null;
+      return {
+        type: "Speed Work",
+        workout_mi: workoutMi,
+        warmup_cooldown_mi: 2.0,
+        total_mi: _pdfCleanNumber(workoutMi + 2.0),
+        target_pace: targetPace,
+        description: joined
+      };
+    }
+
+    function _pdfParseThursdayTempoHill(rawLines) {
+      const lines = _pdfStripBoilerplate(rawLines);
+      const joined = lines.join(" ").replace(/\s+/g, " ").trim();
+      const isHill = joined.toLowerCase().includes("hill") && !joined.toLowerCase().includes("tempo");
+      const workoutType = isHill ? "Hill" : "Tempo";
+      const distM = joined.match(/([\d.]+)\s*miles?/i);
+      const paceM = joined.match(/@\s*(\d+:\d{2}(?::\d{2})?)/);
+      const workoutMi = distM ? _pdfCleanNumber(parseFloat(distM[1])) : 0;
+      const targetPace = paceM ? _pdfNormalizePace(paceM[1]) : null;
+      return {
+        type: workoutType,
+        workout_mi: workoutMi,
+        warmup_cooldown_mi: 2.0,
+        total_mi: _pdfCleanNumber(workoutMi + 2.0),
+        target_pace: targetPace,
+        description: joined
+      };
+    }
+
+    function _pdfParseSaturdayLongRun(lines, weekOfUtcDate) {
+      const joined = lines.join(" ").replace(/\s+/g, " ").trim();
+      const segRe = /([\d.]+)\s*miles?\s*@\s*(\d+:\d{2}(?::\d{2})?)/gi;
+      const segs = [];
+      let sm;
+      while ((sm = segRe.exec(joined)) !== null) {
+        segs.push([parseFloat(sm[1]), sm[2]]);
+      }
+
+      const isRace = joined.includes("26.2") || (
+        joined.toLowerCase().includes("marathon") && !joined.toLowerCase().includes("half marathon")
+      );
+      let raceName = null;
+      let raceDate = null;
+
+      if (isRace && lines.length > 0) {
+        const headerLine = lines[0];
+        if (!/^[\d.]+\s*miles?/i.test(headerLine)) {
+          const dateInLine = headerLine.match(/\b(\d{1,2})\s+([A-Za-z]{3,})\b/);
+          if (dateInLine && PDF_MONTH_MAP[dateInLine[2].slice(0, 3).toLowerCase()]) {
+            const rDay = parseInt(dateInLine[1], 10);
+            const rMon = dateInLine[2];
+            raceDate = _pdfFormatUtcYMD(_pdfResolveDayMonth(rDay, rMon, weekOfUtcDate));
+            raceName = headerLine.slice(0, dateInLine.index).replace(/^[\s\-:]+|[\s\-:]+$/g, "");
+          } else {
+            raceName = headerLine.trim();
+          }
+        }
+        if (!raceDate) {
+          const d = new Date(weekOfUtcDate.getTime() + 6 * 86400000);
+          raceDate = _pdfFormatUtcYMD(d);
+        }
+      }
+
+      let totalDist = 0;
+      let targetPace = null;
+      if (segs.length > 0) {
+        totalDist = _pdfCleanNumber(segs.reduce((s, [d]) => s + d, 0));
+        targetPace = segs.map(([, p]) => _pdfNormalizePace(p)).join(" / ");
+      } else {
+        const distM = joined.match(/([\d.]+)\s*miles?/i);
+        totalDist = distM ? _pdfCleanNumber(parseFloat(distM[1])) : 0;
+      }
+
+      const dayType = isRace ? "Race" : "Long Run";
+      let desc = joined;
+      if (isRace && lines.length >= 2 && raceName) {
+        desc = `${lines[0]}: ${lines.slice(1).join(" ")}`;
+      }
+
+      return {
+        day: {
+          type: dayType,
+          distance_mi: totalDist,
+          target_pace: targetPace,
+          description: desc
+        },
+        raceName,
+        raceDate
+      };
+    }
+
+    function _pdfParseSummary(lines, days) {
+      const joined = lines.join(" ");
+      const woM = joined.match(/3\s*WO\s*=\s*([\d.]+)/i);
+      const easyM = joined.match(/Easy\s*=\s*([\d.]+)/i);
+      const totalM = joined.match(/Total\s*=\s*([\d.]+)/i);
+
+      const computedWo =
+        (days.Tuesday.workout_mi || 0) +
+        (days.Thursday.workout_mi || 0) +
+        (days.Saturday.distance_mi || 0);
+      const computedEasy =
+        (days.Monday.distance_mi || 0) +
+        (days.Wednesday.distance_mi || 0) +
+        (days.Tuesday.warmup_cooldown_mi || 0) +
+        (days.Thursday.warmup_cooldown_mi || 0);
+
+      const wo = woM ? _pdfCleanNumber(parseFloat(woM[1])) : _pdfCleanNumber(computedWo);
+      const easy = easyM ? _pdfCleanNumber(parseFloat(easyM[1])) : _pdfCleanNumber(computedEasy);
+      const total = totalM ? _pdfCleanNumber(parseFloat(totalM[1])) : _pdfCleanNumber(wo + easy);
+      return { workout_miles: wo, easy_miles: easy, total_miles: total };
+    }
+
+    function _pdfParseMetadata(spans, headerTopY) {
+      const headerSpans = spans
+        .filter(sp => sp[1] > headerTopY)
+        .sort((a, b) => {
+          const dy = Math.round(b[1] * 10) - Math.round(a[1] * 10);
+          return dy !== 0 ? dy : a[0] - b[0];
+        });
+      const headerText = headerSpans.map(sp => sp[2].trim()).join(" ");
+      const schedM = headerText.match(/\b(Sch[A-Za-z0-9]+)\b/);
+      const scheduleId = schedM ? schedM[1] : null;
+      const createdDate = _pdfParseCreatedDate(headerText);
+
+      let athlete = null;
+      const devSpan = headerSpans.find(sp => sp[2].includes("Developed for"));
+      if (devSpan) {
+        const sameRow = headerSpans
+          .filter(sp =>
+            Math.abs(sp[1] - devSpan[1]) < 4.0 &&
+            sp[0] > devSpan[0] &&
+            !/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(sp[2].trim())
+          )
+          .sort((a, b) => a[0] - b[0]);
+        if (sameRow.length > 0) athlete = sameRow[0][2].trim();
+      }
+
+      const program = headerText.includes("Marathon Training Schedule")
+        ? "Ship Shape Marathon Training Schedule"
+        : "Training Schedule";
+
+      function rowValues(labelPrefix) {
+        const anchor = headerSpans.find(sp => sp[2].trim().startsWith(labelPrefix));
+        if (!anchor) return [];
+        return headerSpans
+          .filter(sp =>
+            Math.abs(sp[1] - anchor[1]) < 3.0 &&
+            sp[0] > anchor[0] &&
+            /^\d+:\d{2}:\d{2}$/.test(sp[2].trim())
+          )
+          .sort((a, b) => a[0] - b[0])
+          .map(sp => _pdfNormalizeFullTime(sp[2]));
+      }
+
+      const times = rowValues("Total Time");
+      const paces = rowValues("Pace per mile");
+      const equivalents = {};
+      const keys = ["5K", "10K", "half_marathon", "marathon", "boston_qualifying"];
+      keys.forEach((key, idx) => {
+        const tVal = idx < times.length ? times[idx] : null;
+        const pVal = idx < paces.length ? paces[idx] : null;
+        if (tVal || pVal) equivalents[key] = { time: tVal, pace_per_mile: pVal };
+      });
+
+      return {
+        program,
+        schedule_id: scheduleId,
+        athlete,
+        created_date: createdDate,
+        start_date: null,
+        race_name: null,
+        race_date: null,
+        equivalents,
+        notes: [
+          "All weeks start with Monday.",
+          "Tuesday Speed Work and Thursday Tempo/Hill Runs include +1 mi warmup and +1 mi cool down (counted toward weekly Easy miles).",
+          "Weekly 3 WO miles = Tuesday workout distance + Thursday workout distance + Saturday long run distance."
+        ]
+      };
+    }
+
+    async function parseTrainingPlanPdfBytes(arrayBuffer) {
+      const pdfBytes = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer);
+      if (
+        pdfBytes.length < 4 ||
+        pdfBytes[0] !== 0x25 || pdfBytes[1] !== 0x50 || pdfBytes[2] !== 0x44 || pdfBytes[3] !== 0x46
+      ) {
+        throw new Error("Uploaded file is not a valid PDF document.");
+      }
+
+      const streams = await _extractPdfStreams(pdfBytes);
+      if (streams.length === 0) {
+        throw new Error("Could not extract readable text streams from the PDF.");
+      }
+
+      const { spans, rects } = _extractSpansAndRects(streams);
+      if (spans.length === 0) {
+        throw new Error("No text found in the uploaded PDF.");
+      }
+
+      const rawYs = rects
+        .filter(([, y, w, h]) => w > 400 && h > 0 && h < 5 && y > 70 && y < 635)
+        .map(([, y]) => Math.round(y * 100) / 100);
+      const rawXs = rects
+        .filter(([, , w, h]) => h > 400 && w > 0 && w < 5)
+        .map(([x]) => Math.round(x * 100) / 100);
+
+      const dedupe = (vals) => {
+        const out = [];
+        for (const v of vals) {
+          if (out.length === 0 || Math.abs(v - out[out.length - 1]) > 1.5) out.push(v);
+        }
+        return out;
+      };
+
+      const ys = dedupe(Array.from(new Set(rawYs)).sort((a, b) => b - a));
+      const xs = dedupe(Array.from(new Set(rawXs)).sort((a, b) => a - b));
+
+      if (ys.length < 2 || xs.length !== 9) {
+        throw new Error("Unsupported PDF layout: expected an 8-column Ship Shape training schedule table.");
+      }
+
+      const metadata = _pdfParseMetadata(spans, ys[0] + 10.0);
+      const [cy, cm, cd] = metadata.created_date.split("-").map(Number);
+      const createdAnchor = _pdfMakeUtcDate(cy, cm, cd);
+      let prevMonday = null;
+
+      const weeks = [];
+      let raceNameFound = null;
+      let raceDateFound = null;
+
+      for (let rowIdx = 0; rowIdx < ys.length - 1; rowIdx++) {
+        const yTop = ys[rowIdx];
+        const yBot = ys[rowIdx + 1];
+        const cells = [];
+        for (let colIdx = 0; colIdx < 8; colIdx++) {
+          const xLeft = xs[colIdx];
+          const xRight = xs[colIdx + 1];
+          const cellSpans = spans.filter(
+            sp => sp[0] + 1.0 >= xLeft && sp[0] + 1.0 < xRight && sp[1] >= yBot && sp[1] < yTop
+          );
+          cells.push(_pdfGroupCellLines(cellSpans));
+        }
+
+        const weekNumText = cells[0].join("").trim();
+        if (!/^\d+$/.test(weekNumText)) continue;
+        const weekNumber = parseInt(weekNumText, 10);
+
+        const weekOfLines = _pdfStripBoilerplate(cells[1]);
+        const label = weekOfLines.length > 0 ? weekOfLines[weekOfLines.length - 1] : "";
+        const dateM = label.match(/(\d{1,2})-([A-Za-z]{3})/);
+        let weekMonday;
+        if (dateM) {
+          const anchor = prevMonday || createdAnchor;
+          weekMonday = _pdfResolveDayMonth(parseInt(dateM[1], 10), dateM[2], anchor);
+        } else if (prevMonday) {
+          weekMonday = new Date(prevMonday.getTime() + 7 * 86400000);
+        } else {
+          throw new Error(`Could not parse WEEK OF date in week ${weekNumber}.`);
+        }
+        prevMonday = weekMonday;
+
+        const satRes = _pdfParseSaturdayLongRun(cells[6], weekMonday);
+        if (satRes.raceName && !raceNameFound) raceNameFound = satRes.raceName;
+        if (satRes.raceDate && !raceDateFound) raceDateFound = satRes.raceDate;
+
+        const days = {
+          Monday: _pdfParseEasyDay(cells[2]),
+          Tuesday: _pdfParseTuesdaySpeed(cells[3]),
+          Wednesday: _pdfParseEasyDay(cells[4]),
+          Thursday: _pdfParseThursdayTempoHill(cells[5]),
+          Saturday: satRes.day
+        };
+        const summary = _pdfParseSummary(cells[7], days);
+
+        weeks.push({
+          week_number: weekNumber,
+          week_of: _pdfFormatUtcYMD(weekMonday),
+          label,
+          days,
+          summary
+        });
+      }
+
+      if (weeks.length === 0) {
+        throw new Error("No training weeks could be parsed from the uploaded PDF.");
+      }
+
+      metadata.start_date = weeks[0].week_of;
+      metadata.race_name = raceNameFound || "Marathon Goal";
+      if (raceDateFound) {
+        metadata.race_date = raceDateFound;
+      } else {
+        const [ly, lm, ld] = weeks[weeks.length - 1].week_of.split("-").map(Number);
+        const lastMon = _pdfMakeUtcDate(ly, lm, ld);
+        metadata.race_date = _pdfFormatUtcYMD(new Date(lastMon.getTime() + 6 * 86400000));
+      }
+
+      return { metadata, weeks };
+    }
+
+    /* =========================================================================
+     * Browser IndexedDB Multi-Season Vault (ShipShapeVault)
+     * Stores uploaded PDFs, parsed training plans, active season, and Strava cache
+     * ========================================================================= */
+    const ShipShapeVault = (() => {
+      const DB_NAME = "shipshape_vault_v1";
+      const DB_VERSION = 1;
+      let _dbPromise = null;
+
+      function openDb() {
+        if (_dbPromise) return _dbPromise;
+        _dbPromise = new Promise((resolve, reject) => {
+          if (typeof indexedDB === "undefined") {
+            reject(new Error("IndexedDB unavailable"));
+            return;
+          }
+          const req = indexedDB.open(DB_NAME, DB_VERSION);
+          req.onupgradeneeded = (e) => {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains("plans")) {
+              db.createObjectStore("plans", { keyPath: "id" });
+            }
+            if (!db.objectStoreNames.contains("meta")) {
+              db.createObjectStore("meta", { keyPath: "key" });
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error || new Error("Failed to open IndexedDB"));
+        });
+        return _dbPromise;
+      }
+
+      async function _tx(storeName, mode, fn) {
+        try {
+          const db = await openDb();
+          return await new Promise((resolve, reject) => {
+            const tx = db.transaction(storeName, mode);
+            const store = tx.objectStore(storeName);
+            const req = fn(store);
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+          });
+        } catch (err) {
+          console.warn("[ShipShapeVault]", err);
+          return null;
+        }
+      }
+
+      async function listPlans() {
+        const all = await _tx("plans", "readonly", s => s.getAll());
+        if (!Array.isArray(all)) return [];
+        return all.sort((a, b) => {
+          const dA = a.race_date || a.uploaded_at || "";
+          const dB = b.race_date || b.uploaded_at || "";
+          return dB.localeCompare(dA);
+        });
+      }
+
+      async function savePlan(record) {
+        return _tx("plans", "readwrite", s => s.put(record));
+      }
+
+      async function deletePlan(id) {
+        return _tx("plans", "readwrite", s => s.delete(id));
+      }
+
+      async function getMeta(key) {
+        const row = await _tx("meta", "readonly", s => s.get(key));
+        return row ? row.value : undefined;
+      }
+
+      async function setMeta(key, value) {
+        return _tx("meta", "readwrite", s => s.put({ key, value }));
+      }
+
+      return { listPlans, savePlan, deletePlan, getMeta, setMeta };
+    })();
 
     function parseYMD(ymd) {
       const [y, m, d] = ymd.split("-").map(Number);
@@ -2075,9 +2898,23 @@
         };
       });
 
+      const seasonStartYMD = enrichedWeeks.length ? enrichedWeeks[0].startYMD : null;
+      const seasonEndYMD = enrichedWeeks.length ? enrichedWeeks[enrichedWeeks.length - 1].endYMD : null;
+      const seasonRuns = (seasonStartYMD && seasonEndYMD)
+        ? runs.filter(r => {
+            const ymd = (r.start_date_local || r.start_date || "").slice(0, 10);
+            return ymd >= seasonStartYMD && ymd <= seasonEndYMD;
+          })
+        : runs;
+      const isCompletedSeason = Boolean(seasonEndYMD && todayYMD > seasonEndYMD);
+
       return {
         weeks: enrichedWeeks,
         runs,
+        seasonRuns,
+        seasonStartYMD,
+        seasonEndYMD,
+        isCompletedSeason,
         todayYMD
       };
     }
@@ -2388,11 +3225,111 @@
       return `${mmdd} ${shortType}`;
     }
 
-    function openPlanModal() {
-      const pdfUrl = `/api/plan-pdf?t=${Date.now()}#view=FitH`;
-      document.getElementById("planDialogTitle").textContent = appState.uploaded_filename || "Training Plan PDF";
-      document.getElementById("planModalFrame").src = pdfUrl;
-      document.getElementById("btnOpenPlanPdfNewTab").href = `/api/plan-pdf?t=${Date.now()}`;
+    function formatSeasonOptionLabel(season) {
+      const name = season.race_name || (season.plan && season.plan.metadata && season.plan.metadata.race_name) || season.filename || "Training Plan";
+      const rDate = season.race_date || (season.plan && season.plan.metadata && season.plan.metadata.race_date) || "";
+      let dateTag = "";
+      if (rDate) {
+        const dt = parseYMD(rDate);
+        if (dt && !isNaN(dt.getTime())) {
+          dateTag = ` (${dt.toLocaleDateString("en-US", { month: "short", year: "numeric" })})`;
+        }
+      }
+      return `${name}${dateTag}`;
+    }
+
+    function applySeasonToState(season, jumpCalendar = true) {
+      if (!season) {
+        appState.activeSeasonId = null;
+        appState.plan_uploaded = false;
+        appState.uploaded_filename = null;
+        appState.uploaded_at = null;
+        appState.plan = null;
+        appState.selectedWeekKey = null;
+        if (appState.activeTab === "matrix") {
+          appState.activeTab = "calendar";
+        }
+        if (jumpCalendar) {
+          appState.calendarMonth = getTodayYMD().slice(0, 7);
+        }
+        return;
+      }
+
+      appState.activeSeasonId = season.id;
+      appState.plan_uploaded = true;
+      appState.uploaded_filename = season.filename || "training_plan.pdf";
+      appState.uploaded_at = season.uploaded_at || null;
+      appState.plan = season.plan;
+      appState.expandedMobileWeeks = null;
+      appState.expandedCalendarWeeks = null;
+
+      const model = buildComparisonModel();
+      if (model && model.weeks.length > 0) {
+        const cur = model.weeks.find(w => w.isCurrentWeek);
+        if (cur) {
+          appState.selectedWeekNumber = cur.week_number;
+          appState.selectedWeekKey = `plan:${cur.week_number}`;
+          if (jumpCalendar) appState.calendarMonth = getTodayYMD().slice(0, 7);
+        } else if (model.isCompletedSeason) {
+          const lastW = model.weeks[model.weeks.length - 1];
+          appState.selectedWeekNumber = lastW.week_number;
+          appState.selectedWeekKey = `plan:${lastW.week_number}`;
+          if (jumpCalendar) {
+            const raceYMD = (season.plan && season.plan.metadata && season.plan.metadata.race_date) || lastW.endYMD;
+            appState.calendarMonth = raceYMD.slice(0, 7);
+          }
+        } else {
+          const firstW = model.weeks[0];
+          appState.selectedWeekNumber = firstW.week_number;
+          appState.selectedWeekKey = `plan:${firstW.week_number}`;
+          if (jumpCalendar) appState.calendarMonth = firstW.startYMD.slice(0, 7);
+        }
+      }
+    }
+
+    async function selectSeason(seasonId) {
+      if (seasonId === "__upload__") {
+        const sel = document.getElementById("seasonSwitcher");
+        if (sel) sel.value = appState.activeSeasonId || "__none__";
+        document.getElementById("planFileInput").click();
+        return;
+      }
+      if (seasonId === "__none__" || !seasonId) {
+        applySeasonToState(null, true);
+        await ShipShapeVault.setMeta("active_plan_id", null);
+        renderAll();
+        return;
+      }
+      const found = appState.seasons.find(s => s.id === seasonId);
+      if (!found) return;
+      applySeasonToState(found, true);
+      await ShipShapeVault.setMeta("active_plan_id", found.id);
+      renderAll();
+    }
+
+    function openPlanModal(seasonId = null) {
+      const targetId = seasonId || appState.activeSeasonId;
+      const season = appState.seasons.find(s => s.id === targetId);
+      const title = (season && season.filename) || appState.uploaded_filename || "Training Plan PDF";
+      document.getElementById("planDialogTitle").textContent = title;
+
+      if (_activePdfBlobUrl) {
+        URL.revokeObjectURL(_activePdfBlobUrl);
+        _activePdfBlobUrl = null;
+      }
+
+      if (season && season.pdfBytes) {
+        const blob = new Blob([season.pdfBytes], { type: "application/pdf" });
+        _activePdfBlobUrl = URL.createObjectURL(blob);
+        document.getElementById("planModalFrame").src = `${_activePdfBlobUrl}#view=FitH`;
+        document.getElementById("btnOpenPlanPdfNewTab").href = _activePdfBlobUrl;
+        document.getElementById("btnOpenPlanPdfNewTab").style.display = "";
+      } else {
+        const pdfUrl = `/api/plan-pdf?t=${Date.now()}#view=FitH`;
+        document.getElementById("planModalFrame").src = pdfUrl;
+        document.getElementById("btnOpenPlanPdfNewTab").href = `/api/plan-pdf?t=${Date.now()}`;
+        document.getElementById("btnOpenPlanPdfNewTab").style.display = "";
+      }
       document.getElementById("planPdfDialog").showModal();
     }
 
@@ -2403,62 +3340,220 @@
         alert("Please upload a PDF file (.pdf).");
         return;
       }
-      const reader = new FileReader();
-      reader.onload = async () => {
-        try {
-          const res = await fetch("/api/upload-plan", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              filename: file.name,
-              data_url: reader.result
-            })
-          });
-          const rawText = await res.text();
-          let data;
-          try {
-            data = JSON.parse(rawText);
-          } catch {
-            throw new Error(`Server returned non-JSON response (HTTP ${res.status}). Make sure app.py has been restarted with the latest code.`);
-          }
-          if (data.ok) {
-            appState.plan_uploaded = true;
-            appState.uploaded_filename = data.uploaded_filename;
-            appState.uploaded_at = data.uploaded_at;
-            appState.plan = data.plan;
-            appState.expandedMobileWeeks = null;
-            const model = buildComparisonModel();
-            const cur = model && model.weeks.find(w => w.isCurrentWeek);
-            if (cur) {
-              appState.selectedWeekNumber = cur.week_number;
-              appState.selectedWeekKey = `plan:${cur.week_number}`;
-            } else if (model && model.weeks.length > 0) {
-              appState.selectedWeekNumber = model.weeks[0].week_number;
-              appState.selectedWeekKey = `plan:${model.weeks[0].week_number}`;
-            }
-            document.getElementById("planModalFrame").src = `/api/plan-pdf?t=${Date.now()}#view=FitH`;
-            renderAll();
-          } else {
-            alert("Upload failed: " + (data.error || "Unknown error"));
-          }
-        } catch (err) {
-          alert("Error uploading training plan: " + err.message);
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const parsedPlan = await parseTrainingPlanPdfBytes(arrayBuffer);
+        const meta = parsedPlan.metadata || {};
+        const nowIso = new Date().toISOString();
+
+        // Deduplicate if the exact same schedule (schedule_id + start_date + race_date) is re-uploaded
+        const existing = appState.seasons.find(s =>
+          (meta.schedule_id && s.schedule_id === meta.schedule_id && s.start_date === meta.start_date) ||
+          (!meta.schedule_id && s.race_name === meta.race_name && s.start_date === meta.start_date && s.race_date === meta.race_date)
+        );
+        const recordId = existing
+          ? existing.id
+          : `season_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+        const record = {
+          id: recordId,
+          filename: file.name,
+          uploaded_at: nowIso,
+          race_name: meta.race_name || "Marathon Goal",
+          race_date: meta.race_date || null,
+          start_date: meta.start_date || null,
+          schedule_id: meta.schedule_id || null,
+          athlete: meta.athlete || null,
+          plan: parsedPlan,
+          pdfBytes: arrayBuffer
+        };
+
+        await ShipShapeVault.savePlan(record);
+        appState.seasons = await ShipShapeVault.listPlans();
+        applySeasonToState(record, true);
+        await ShipShapeVault.setMeta("active_plan_id", record.id);
+
+        const seasonsDlg = document.getElementById("seasonsDialog");
+        if (seasonsDlg && seasonsDlg.open) {
+          renderSeasonsList();
         }
-      };
-      reader.readAsDataURL(file);
+        renderAll();
+      } catch (err) {
+        alert("Could not parse training plan PDF: " + (err && err.message ? err.message : String(err)));
+      }
     }
 
-    async function removePlan() {
-      await fetch("/api/remove-plan", { method: "POST" });
-      appState.plan_uploaded = false;
-      appState.uploaded_filename = null;
-      appState.uploaded_at = null;
-      appState.plan = null;
-      appState.selectedWeekKey = null;
-      if (appState.activeTab === "matrix") {
-        appState.activeTab = "calendar";
+    async function removePlan(seasonId = null) {
+      const targetId = (typeof seasonId === "string" && seasonId) ? seasonId : appState.activeSeasonId;
+      if (targetId) {
+        await ShipShapeVault.deletePlan(targetId);
+        appState.seasons = await ShipShapeVault.listPlans();
+        if (appState.activeSeasonId === targetId) {
+          const nextSeason = appState.seasons[0] || null;
+          applySeasonToState(nextSeason, true);
+          await ShipShapeVault.setMeta("active_plan_id", nextSeason ? nextSeason.id : null);
+        }
+      } else {
+        applySeasonToState(null, true);
+        await ShipShapeVault.setMeta("active_plan_id", null);
+      }
+      const seasonsDlg = document.getElementById("seasonsDialog");
+      if (seasonsDlg && seasonsDlg.open) {
+        renderSeasonsList();
       }
       renderAll();
+    }
+
+    function openSeasonsModal() {
+      renderSeasonsList();
+      document.getElementById("seasonsDialog").showModal();
+    }
+
+    function renderSeasonsList() {
+      const container = document.getElementById("seasonsList");
+      if (!container) return;
+      if (!appState.seasons || appState.seasons.length === 0) {
+        container.innerHTML = `
+          <div style="text-align:center; padding: 1.5rem 1rem; color: var(--text-muted);">
+            <div style="font-size:1.8rem; margin-bottom:0.35rem;">📄</div>
+            <div style="font-weight:700; color:var(--text);">No training seasons saved yet</div>
+            <div style="font-size:0.82rem; margin-top:0.25rem;">
+              Upload one or more Ship Shape training plan PDFs to track current and past marathon seasons.
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      const todayYMD = getTodayYMD();
+      container.innerHTML = appState.seasons.map(s => {
+        const isActive = s.id === appState.activeSeasonId;
+        const meta = (s.plan && s.plan.metadata) || {};
+        const weeks = (s.plan && s.plan.weeks) || [];
+        const totalPlanned = weeks.reduce((sum, w) => sum + ((w.summary && w.summary.total_miles) || 0), 0);
+        const startYMD = s.start_date || (weeks[0] && weeks[0].week_of) || "";
+        const raceYMD = s.race_date || meta.race_date || "";
+
+        let statusBadge = `<span class="badge badge-blue">Upcoming</span>`;
+        if (raceYMD && todayYMD > raceYMD) {
+          statusBadge = `<span class="badge badge-green">Completed</span>`;
+        } else if (startYMD && todayYMD >= startYMD) {
+          statusBadge = `<span class="badge badge-strava">In Progress</span>`;
+        }
+
+        const dateRange = startYMD && raceYMD
+          ? `${formatShortDate(startYMD)} – ${formatShortDate(raceYMD)} ${raceYMD.slice(0, 4)}`
+          : (raceYMD || "");
+
+        return `
+          <div class="season-card ${isActive ? "active" : ""}">
+            <div class="season-card-info">
+              <div class="season-card-title">
+                <span>${escapeHtml(s.race_name || meta.race_name || "Marathon Plan")}</span>
+                ${statusBadge}
+                ${isActive ? `<span class="badge badge-amber">Selected</span>` : ""}
+              </div>
+              <div class="season-card-meta">
+                ${escapeHtml(dateRange)} • ${weeks.length} wks • ${Math.round(totalPlanned)} planned mi • ${escapeHtml(s.filename || "training_plan.pdf")}
+              </div>
+            </div>
+            <div class="season-card-actions">
+              ${!isActive ? `<button class="btn btn-strava" style="padding:0.32rem 0.65rem; font-size:0.78rem;" onclick="selectSeason('${escapeHtml(s.id)}'); document.getElementById('seasonsDialog').close();">View Season</button>` : ""}
+              ${s.pdfBytes ? `<button class="btn" style="padding:0.32rem 0.65rem; font-size:0.78rem;" onclick="openPlanModal('${escapeHtml(s.id)}')">📄 PDF</button>` : ""}
+              <button class="btn" style="padding:0.32rem 0.65rem; font-size:0.78rem; color:var(--red);" onclick="if(confirm('Remove this training season from your browser?')) removePlan('${escapeHtml(s.id)}')">✕ Delete</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function _arrayBufferToBase64(buffer) {
+      const bytes = new Uint8Array(buffer);
+      let binary = "";
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+      }
+      return btoa(binary);
+    }
+
+    function _base64ToArrayBuffer(b64) {
+      const binary = atob(b64);
+      const len = binary.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
+      return bytes.buffer;
+    }
+
+    async function exportVaultBackup() {
+      const plans = await ShipShapeVault.listPlans();
+      const serialized = plans.map(p => ({
+        id: p.id,
+        filename: p.filename,
+        uploaded_at: p.uploaded_at,
+        race_name: p.race_name,
+        race_date: p.race_date,
+        start_date: p.start_date,
+        schedule_id: p.schedule_id,
+        athlete: p.athlete,
+        plan: p.plan,
+        pdfBase64: p.pdfBytes ? _arrayBufferToBase64(p.pdfBytes) : null
+      }));
+      const payload = {
+        version: 1,
+        exported_at: new Date().toISOString(),
+        active_plan_id: appState.activeSeasonId,
+        seasons: serialized
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `shipshape_seasons_backup_${getTodayYMD()}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    }
+
+    async function importVaultBackup(file) {
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const data = JSON.parse(text);
+        if (!data || !Array.isArray(data.seasons)) {
+          throw new Error("Invalid ShipShape backup file.");
+        }
+        let importedCount = 0;
+        for (const s of data.seasons) {
+          if (!s || !s.id || !s.plan) continue;
+          const record = {
+            id: s.id,
+            filename: s.filename || "training_plan.pdf",
+            uploaded_at: s.uploaded_at || new Date().toISOString(),
+            race_name: s.race_name || (s.plan.metadata && s.plan.metadata.race_name) || "Marathon Goal",
+            race_date: s.race_date || (s.plan.metadata && s.plan.metadata.race_date) || null,
+            start_date: s.start_date || (s.plan.metadata && s.plan.metadata.start_date) || null,
+            schedule_id: s.schedule_id || (s.plan.metadata && s.plan.metadata.schedule_id) || null,
+            athlete: s.athlete || (s.plan.metadata && s.plan.metadata.athlete) || null,
+            plan: s.plan,
+            pdfBytes: s.pdfBase64 ? _base64ToArrayBuffer(s.pdfBase64) : null
+          };
+          await ShipShapeVault.savePlan(record);
+          importedCount++;
+        }
+        appState.seasons = await ShipShapeVault.listPlans();
+        const targetId = data.active_plan_id || (appState.seasons[0] && appState.seasons[0].id) || null;
+        if (targetId) {
+          await selectSeason(targetId);
+        } else {
+          renderAll();
+        }
+        renderSeasonsList();
+        alert(`Imported ${importedCount} training season${importedCount === 1 ? "" : "s"} into your browser!`);
+      } catch (err) {
+        alert("Failed to import backup: " + (err && err.message ? err.message : String(err)));
+      }
     }
 
     async function disconnectStrava() {
@@ -2749,15 +3844,28 @@
         ? `<img src="${appState.athlete.profile_medium}" alt="" />`
         : "";
 
-      const planButtonsHtml = hasPlan
-        ? `
-          <button class="btn" id="btnShowPlanPdf">📋 View Plan PDF</button>
-          <button class="btn" id="btnChangePlan">📤 Change Plan</button>
-          <button class="btn" id="btnRemovePlan" title="Remove training plan PDF and return to calendar-only mode">✕ Remove Plan</button>
-        `
-        : `
+      const hasSavedSeasons = Array.isArray(appState.seasons) && appState.seasons.length > 0;
+      let planButtonsHtml = "";
+      if (hasSavedSeasons) {
+        const seasonOpts = appState.seasons.map(s => {
+          const selected = s.id === appState.activeSeasonId ? "selected" : "";
+          return `<option value="${escapeHtml(s.id)}" ${selected}>🏅 ${escapeHtml(formatSeasonOptionLabel(s))}</option>`;
+        }).join("");
+        const noneSelected = !appState.activeSeasonId ? "selected" : "";
+        planButtonsHtml = `
+          <select id="seasonSwitcher" class="season-select" title="Switch training season">
+            ${seasonOpts}
+            <option value="__none__" ${noneSelected}>📅 All Runs (No Plan)</option>
+            <option value="__upload__">＋ Upload New Season PDF...</option>
+          </select>
+          ${hasPlan ? `<button class="btn" id="btnShowPlanPdf" title="View selected training plan PDF">📋 View PDF</button>` : ""}
+          <button class="btn" id="btnManageSeasons" title="Manage saved seasons & backups">🗂️ Seasons</button>
+        `;
+      } else {
+        planButtonsHtml = `
           <button class="btn" id="btnUploadPlan">📄 Upload Plan PDF</button>
         `;
+      }
 
       const lockButtonHtml = appState.password_required
         ? `<button class="btn" id="btnLockDashboard" title="Lock the dashboard">🔒 Lock</button>`
@@ -2775,12 +3883,14 @@
         ${lockButtonHtml}
       `;
 
-      if (hasPlan) {
-        document.getElementById("btnShowPlanPdf").addEventListener("click", openPlanModal);
-        document.getElementById("btnChangePlan").addEventListener("click", () => {
-          document.getElementById("planFileInput").click();
+      if (hasSavedSeasons) {
+        document.getElementById("seasonSwitcher").addEventListener("change", (e) => {
+          selectSeason(e.target.value);
         });
-        document.getElementById("btnRemovePlan").addEventListener("click", removePlan);
+        if (document.getElementById("btnShowPlanPdf")) {
+          document.getElementById("btnShowPlanPdf").addEventListener("click", () => openPlanModal());
+        }
+        document.getElementById("btnManageSeasons").addEventListener("click", openSeasonsModal);
       } else {
         document.getElementById("btnUploadPlan").addEventListener("click", () => {
           document.getElementById("planFileInput").click();
@@ -2797,8 +3907,11 @@
     function renderKPIs(ctx) {
       if (ctx.hasPlan && ctx.planModel) {
         const model = ctx.planModel;
-        const currentWeek = model.weeks.find(w => w.isCurrentWeek) || model.weeks[0];
-        document.getElementById("currentWeekBadge").textContent = `Week ${currentWeek.week_number} (${currentWeek.label})`;
+        const currentWeek = model.weeks.find(w => w.isCurrentWeek)
+          || (model.isCompletedSeason ? model.weeks[model.weeks.length - 1] : model.weeks[0]);
+        document.getElementById("currentWeekBadge").textContent = model.isCompletedSeason
+          ? `Race Week (${currentWeek.label})`
+          : `Week ${currentWeek.week_number} (${currentWeek.label})`;
 
         document.getElementById("kpi1Label").textContent = `Week ${currentWeek.week_number} (${currentWeek.label})`;
         const wkPct = Math.min(999, Math.round((currentWeek.actualTotalMiles / currentWeek.summary.total_miles) * 100));
@@ -2820,29 +3933,32 @@
           totalEasyActual += w.actualEasyMiles;
         }
 
+        const seasonRuns = model.seasonRuns || model.runs;
         const adherencePct = totalPlannedToDate > 0 ? Math.round((totalActual / totalPlannedToDate) * 100) : 0;
-        document.getElementById("kpi2Label").textContent = "Plan-to-Date Adherence";
+        document.getElementById("kpi2Label").textContent = model.isCompletedSeason ? "Season Adherence" : "Plan-to-Date Adherence";
         document.getElementById("kpi2Badge").textContent = totalPlannedToDate > 0 ? `${adherencePct}% of Plan` : "--";
         document.getElementById("kpi2Value").textContent = `${totalActual.toFixed(1)} mi`;
         document.getElementById("kpi2Sub").textContent =
-          `vs. ${totalPlannedToDate.toFixed(1)} mi planned to date • ${model.runs.length} runs`;
+          `vs. ${totalPlannedToDate.toFixed(1)} mi planned${model.isCompletedSeason ? "" : " to date"} • ${seasonRuns.length} runs`;
 
         document.getElementById("kpi3Label").textContent = "3-Workout vs. Easy Split";
         document.getElementById("kpi3Badge").textContent = "Tue/Thu/Sat vs Easy";
         document.getElementById("kpi3Value").textContent = `${totalWOActual.toFixed(1)} / ${totalEasyActual.toFixed(1)} mi`;
         document.getElementById("kpi3Sub").textContent = "Includes +1 mi WU & +1 mi CD on Tue/Thu as Easy";
 
-        const totalDistMi = model.runs.reduce((s, r) => s + metersToMiles(r.distance), 0);
-        const totalSec = model.runs.reduce((s, r) => s + (r.moving_time || 0), 0);
+        const totalDistMi = seasonRuns.reduce((s, r) => s + metersToMiles(r.distance), 0);
+        const totalSec = seasonRuns.reduce((s, r) => s + (r.moving_time || 0), 0);
         const avgPace = totalDistMi > 0 ? formatPaceFromSecPerMile(totalSec / totalDistMi) : "--:--";
-        document.getElementById("kpi4Label").textContent = "Pace Check (Actual vs Plan)";
+        document.getElementById("kpi4Label").textContent = "Season Pace Check (Actual vs Plan)";
         document.getElementById("kpi4Value").textContent = `${avgPace} /mi`;
 
         const highlights = extractPlanHighlights(appState.plan);
         const raceDate = parseYMD(highlights.raceDateISO);
         const now = new Date();
-        const diffDays = raceDate ? Math.max(0, Math.ceil((raceDate - now) / (1000 * 60 * 60 * 24))) : 0;
-        document.getElementById("kpi4Badge").textContent = `${diffDays}d to ${highlights.raceName}`;
+        const rawDiffDays = raceDate ? Math.ceil((raceDate - now) / (1000 * 60 * 60 * 24)) : 0;
+        document.getElementById("kpi4Badge").textContent = rawDiffDays < 0
+          ? `Completed ✓`
+          : `${Math.max(0, rawDiffDays)}d to ${highlights.raceName}`;
         document.getElementById("kpi4Sub").textContent =
           `Easy Target: ${highlights.easyPace} • Tempo: ${highlights.tempoPace} • Long: ${highlights.longRange}`;
         return;
@@ -4953,11 +6069,19 @@
         btn.textContent = "⏳ Syncing...";
       }
       try {
-        const res = await fetch("/api/sync", { method: "POST" });
+        const res = await fetch("/api/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ days: 1095 })
+        });
         const data = await res.json();
         if (data.ok) {
           appState.activities = data.activities || [];
           appState.synced_at = data.synced_at;
+          await ShipShapeVault.setMeta("strava_cache", {
+            activities: appState.activities,
+            synced_at: appState.synced_at
+          });
           renderAll();
         } else {
           alert("Strava Sync Error: " + (data.error || "Unknown error"));
@@ -5032,6 +6156,16 @@
         }
       });
 
+      const vaultImportInput = document.getElementById("vaultImportInput");
+      if (vaultImportInput) {
+        vaultImportInput.addEventListener("change", (e) => {
+          if (e.target.files && e.target.files[0]) {
+            importVaultBackup(e.target.files[0]);
+            e.target.value = "";
+          }
+        });
+      }
+
       document.getElementById("chkIncludeWarmup").addEventListener("change", (e) => {
         appState.includeWarmup = e.target.checked;
         renderAll();
@@ -5049,6 +6183,12 @@
       document.getElementById("btnClosePlanPdf").addEventListener("click", () => planDialog.close());
       planDialog.addEventListener("click", (e) => { if (e.target === planDialog) planDialog.close(); });
 
+      const seasonsDialog = document.getElementById("seasonsDialog");
+      if (seasonsDialog) {
+        document.getElementById("btnCloseSeasonsDialog").addEventListener("click", () => seasonsDialog.close());
+        seasonsDialog.addEventListener("click", (e) => { if (e.target === seasonsDialog) seasonsDialog.close(); });
+      }
+
       const detailDialog = document.getElementById("activityDetailDialog");
       document.getElementById("btnCloseDetailDialog").addEventListener("click", () => detailDialog.close());
       detailDialog.addEventListener("click", (e) => { if (e.target === detailDialog) detailDialog.close(); });
@@ -5059,22 +6199,78 @@
         dayCardDialog.addEventListener("click", (e) => { if (e.target === dayCardDialog) dayCardDialog.close(); });
       }
 
+      // 1. Load local browser IndexedDB vault (seasons + cached Strava activities)
+      const [vaultPlans, savedActiveId, cachedStrava] = await Promise.all([
+        ShipShapeVault.listPlans(),
+        ShipShapeVault.getMeta("active_plan_id"),
+        ShipShapeVault.getMeta("strava_cache")
+      ]);
+      appState.seasons = vaultPlans || [];
+
+      // 2. Fetch Strava auth & activities from backend (stateless OAuth proxy)
       const res = await fetch("/api/state");
       const state = await res.json();
+
+      // Merge server Strava auth state without letting a server reboot wipe local plans
       appState = {
         ...appState,
-        ...state
+        password_required: state.password_required,
+        unlocked: state.unlocked,
+        configured: state.configured,
+        client_id: state.client_id,
+        authenticated: state.authenticated,
+        athlete: state.athlete,
+        synced_at: state.synced_at || (cachedStrava && cachedStrava.synced_at) || null,
+        activities: (state.activities && state.activities.length > 0)
+          ? state.activities
+          : ((cachedStrava && cachedStrava.activities) || [])
       };
+
+      if (state.activities && state.activities.length > 0) {
+        ShipShapeVault.setMeta("strava_cache", {
+          activities: state.activities,
+          synced_at: state.synced_at
+        });
+      }
+
+      // 3. Seamless one-time migration: if browser vault is empty but server still holds a legacy uploaded plan
+      if (appState.seasons.length === 0 && state.plan_uploaded && state.plan) {
+        const meta = state.plan.metadata || {};
+        let pdfBytes = null;
+        try {
+          const pdfResp = await fetch("/api/plan-pdf");
+          if (pdfResp.ok) pdfBytes = await pdfResp.arrayBuffer();
+        } catch (_) { }
+        const migrated = {
+          id: `season_migrated_${Date.now()}`,
+          filename: state.uploaded_filename || "training_plan.pdf",
+          uploaded_at: state.uploaded_at || new Date().toISOString(),
+          race_name: meta.race_name || "Marathon Goal",
+          race_date: meta.race_date || null,
+          start_date: meta.start_date || null,
+          schedule_id: meta.schedule_id || null,
+          athlete: meta.athlete || null,
+          plan: state.plan,
+          pdfBytes
+        };
+        await ShipShapeVault.savePlan(migrated);
+        await ShipShapeVault.setMeta("active_plan_id", migrated.id);
+        appState.seasons = await ShipShapeVault.listPlans();
+      }
+
+      // 4. Restore active season from IndexedDB
+      let activeSeason = null;
+      if (savedActiveId !== null && appState.seasons.length > 0) {
+        activeSeason = appState.seasons.find(s => s.id === savedActiveId) || appState.seasons[0];
+      }
+      if (activeSeason) {
+        applySeasonToState(activeSeason, true);
+      } else {
+        applySeasonToState(null, true);
+      }
 
       if (!appState.calendarMonth) {
         appState.calendarMonth = getTodayYMD().slice(0, 7);
-      }
-
-      const model = buildComparisonModel();
-      const cur = model && model.weeks.find(w => w.isCurrentWeek);
-      if (cur) {
-        appState.selectedWeekNumber = cur.week_number;
-        appState.selectedWeekKey = `plan:${cur.week_number}`;
       }
 
       renderAll();

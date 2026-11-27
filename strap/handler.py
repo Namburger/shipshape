@@ -349,9 +349,15 @@ class DashboardHandler(http.server.BaseHTTPRequestHandler):
         remove_uploaded_plan_pdf(user_id=user_id)
         self.send_json({"ok": True})
 
-    def _handle_sync(self, _body: dict, user_id: Optional[str] = None) -> None:
+    def _handle_sync(self, body: dict, user_id: Optional[str] = None) -> None:
         try:
-            cache = sync_strava_activities(user_id=user_id)
+            days = 365
+            if isinstance(body, dict) and "days" in body:
+                try:
+                    days = max(1, min(int(body["days"]), 3650))
+                except (TypeError, ValueError):
+                    days = 365
+            cache = sync_strava_activities(days=days, user_id=user_id)
             self.send_json(
                 {
                     "ok": True,
