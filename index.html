@@ -1758,7 +1758,10 @@
         <!-- Weekly Mileage Progression Chart -->
         <div class="section-header">
           <div class="section-title" id="mileageSectionTitle">📈 Weekly Mileage Progression</div>
-          <div class="chart-legend" id="mileageChartLegend"></div>
+          <div style="display:flex; align-items:center; gap:0.65rem; flex-wrap:wrap;">
+            <div class="chart-legend" id="mileageChartLegend"></div>
+            <button class="btn" type="button" style="padding:0.25rem 0.6rem; font-size:0.75rem;" onclick="openChartShareModal('combined')" title="Export Mileage & Pace Chart Card">📸 Share Card</button>
+          </div>
         </div>
         <div class="card chart-wrapper">
           <div id="mileageChartContainer" style="min-width: 820px; height: 230px;"></div>
@@ -1768,7 +1771,10 @@
         <!-- Pace Progression Line Chart -->
         <div class="section-header">
           <div class="section-title" id="paceSectionTitle">⏱️ Pace Progression</div>
-          <div class="chart-legend" id="paceChartLegend"></div>
+          <div style="display:flex; align-items:center; gap:0.65rem; flex-wrap:wrap;">
+            <div class="chart-legend" id="paceChartLegend"></div>
+            <button class="btn" type="button" style="padding:0.25rem 0.6rem; font-size:0.75rem;" onclick="openChartShareModal('combined')" title="Export Mileage & Pace Chart Card">📸 Share Card</button>
+          </div>
         </div>
         <div class="card chart-wrapper">
           <div id="paceChartContainer" style="min-width: 960px; height: 340px;"></div>
@@ -2036,6 +2042,53 @@
         </button>
       </div>
       <div id="weekShareToast" class="day-share-toast" style="display:none;"></div>
+    </div>
+  </dialog>
+
+  <!-- Dialog: Mileage / Pace Chart Share Card -->
+  <dialog id="chartCardDialog" style="width: min(760px, 95vw);">
+    <div class="dialog-header">
+      <div>
+        <strong id="chartCardDialogTitle" style="font-size:1.08rem;">📈 Progression Chart Card</strong>
+        <div id="chartCardDialogSub" style="font-size:0.78rem; color:var(--text-muted); margin-top:0.15rem;">Shareable mileage &amp; pace progression</div>
+      </div>
+      <button class="btn" id="btnCloseChartCardDialog" type="button">✕ Close</button>
+    </div>
+    <div class="dialog-body" id="chartCardDialogBody" style="padding: 1.25rem;">
+      <div style="display:flex; justify-content:center; gap:0.65rem; flex-wrap:wrap; margin-bottom:0.85rem;">
+        <div class="btn-style-group" role="group" aria-label="Chart Type">
+          <button type="button" class="btn-style-tab chart-mode-tab active" data-mode="combined" onclick="changeChartShareMode('combined')">📊 Both</button>
+          <button type="button" class="btn-style-tab chart-mode-tab" data-mode="mileage" onclick="changeChartShareMode('mileage')">📈 Mileage</button>
+          <button type="button" class="btn-style-tab chart-mode-tab" data-mode="pace" onclick="changeChartShareMode('pace')">⏱️ Pace</button>
+        </div>
+        <div class="btn-style-group" role="group" aria-label="Chart Card Style">
+          <button type="button" class="btn-style-tab chart-style-tab active" data-style="story" onclick="changeChartShareStyle('story')">📱 Story Overlay</button>
+          <button type="button" class="btn-style-tab chart-style-tab" data-style="solid" onclick="changeChartShareStyle('solid')">🃏 Full Card</button>
+        </div>
+      </div>
+      <div style="text-align:center;">
+        <div id="chartSharePreviewWrap" class="canvas-preview-checkerboard" style="padding:0.75rem; border-radius:18px; border:1px solid var(--border); display:inline-block; max-width:280px; width:100%; box-shadow:0 12px 36px rgba(0,0,0,0.28); margin:0 auto; transition:max-width 0.2s ease;">
+          <canvas id="chartShareCanvas" width="750" height="1334" style="display:none;"></canvas>
+          <img id="chartShareImagePreview" alt="Mileage & Pace Chart Card"
+               style="width:100%; aspect-ratio:750/1334; border-radius:12px; display:block; margin:0 auto; cursor:pointer;"
+               title="Tap or right-click to save to Photos / copy" onclick="saveChartCardToPhotos()" />
+        </div>
+        <div id="chartShareHint" style="font-size:0.76rem; color:var(--text-muted); margin-top:0.55rem;">
+          ✨ <em>Transparent PNG (750×1334) — no logo, ready to overlay on your Instagram Story!</em>
+        </div>
+      </div>
+      <div class="share-actions-bar">
+        <button class="btn btn-strava" type="button" onclick="saveChartCardToPhotos()">
+          📱 Save to Photos / Share
+        </button>
+        <button class="btn" type="button" onclick="downloadChartCardImage()">
+          ⬇️ Download PNG
+        </button>
+        <button class="btn" type="button" onclick="copyChartCardImage()">
+          📋 Copy Image
+        </button>
+      </div>
+      <div id="chartShareToast" class="day-share-toast" style="display:none;"></div>
     </div>
   </dialog>
 
@@ -6860,6 +6913,497 @@
       }
     };
 
+    /* =========================================================================
+     * Mileage / Pace Progression Chart Share Card
+     * ========================================================================= */
+    function _prepareChartSvgDataUrl(containerId, palette) {
+      const container = document.getElementById(containerId);
+      const svgEl = container ? container.querySelector("svg") : null;
+      if (!svgEl) return null;
+
+      let svgStr = new XMLSerializer().serializeToString(svgEl);
+      if (!svgStr.includes('xmlns="http://www.w3.org/2000/svg"')) {
+        svgStr = svgStr.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
+      }
+
+      const vbMatch = svgStr.match(/viewBox="([^"]+)"/);
+      let vbW = 1040, vbH = 220;
+      if (vbMatch) {
+        const parts = vbMatch[1].trim().split(/\s+/).map(Number);
+        if (parts.length === 4) { vbW = parts[2]; vbH = parts[3]; }
+      }
+      svgStr = svgStr
+        .replace(/width="100%"/, `width="${vbW}"`)
+        .replace(/height="100%"/, `height="${vbH}"`);
+
+      // Resolve CSS custom properties into explicit high-contrast colors for canvas export
+      const varMap = {
+        "var(--chart-grid)": palette.grid,
+        "var(--chart-zero)": palette.zero,
+        "var(--chart-axis)": palette.axis,
+        "var(--chart-plan)": palette.plan,
+        "var(--chart-bar-text)": palette.barText,
+        "var(--chart-highlight-bg)": palette.highlightBg,
+        "var(--chart-highlight-border)": palette.highlightBorder,
+        "var(--chart-target)": palette.target,
+        "var(--chart-workout)": palette.workout,
+        "var(--chart-full)": palette.full,
+        "var(--brand)": palette.brand,
+        "var(--text)": palette.text,
+        "var(--text-muted)": palette.axis,
+        "var(--bg-card)": palette.bgCard
+      };
+      for (const [k, v] of Object.entries(varMap)) {
+        svgStr = svgStr.split(k).join(v);
+      }
+
+      return {
+        url: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgStr),
+        width: vbW,
+        height: vbH
+      };
+    }
+
+    function _loadSvgImage(url) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = reject;
+        img.src = url;
+      });
+    }
+
+    function _getChartShareMeta() {
+      const ctx = buildDashboardContext();
+      let seasonTitle = "Last 16 Weeks";
+      let totalMiles = 0;
+      let plannedMiles = 0;
+      let runCount = 0;
+      let avgPaceStr = "--:--";
+
+      if (ctx.hasPlan && ctx.planModel) {
+        const h = extractPlanHighlights(appState.plan);
+        seasonTitle = h.raceName || "Marathon Training";
+        for (const w of ctx.planModel.weeks) {
+          totalMiles += w.actualTotalMiles;
+          plannedMiles += w.plannedToDateMiles;
+        }
+        const sRuns = ctx.planModel.seasonRuns || ctx.runs;
+        runCount = sRuns.length;
+        const distMi = sRuns.reduce((s, r) => s + metersToMiles(r.distance), 0);
+        const sec = sRuns.reduce((s, r) => s + (r.moving_time || 0), 0);
+        avgPaceStr = distMi > 0 ? formatPaceFromSecPerMile(sec / distMi) : "--:--";
+      } else {
+        const weeks = ctx.calendarModel.rollingWeeks || [];
+        totalMiles = weeks.reduce((s, w) => s + w.actualTotalMiles, 0);
+        runCount = weeks.reduce((s, w) => s + w.runCount, 0);
+        const sec = weeks.reduce((s, w) => s + w.movingSec, 0);
+        avgPaceStr = totalMiles > 0 ? formatPaceFromSecPerMile(sec / totalMiles) : "--:--";
+      }
+      const adherencePct = plannedMiles > 0 ? Math.round((totalMiles / plannedMiles) * 100) : null;
+      return { hasPlan: ctx.hasPlan, seasonTitle, totalMiles, plannedMiles, adherencePct, runCount, avgPaceStr };
+    }
+
+    async function drawChartShareCard(canvas, mode = "mileage", style = "story") {
+      const meta = _getChartShareMeta();
+      const isStory = style === "story";
+      const palette = isStory
+        ? {
+            grid: "rgba(255,255,255,0.22)",
+            zero: "rgba(255,255,255,0.45)",
+            axis: "rgba(255,255,255,0.9)",
+            plan: "rgba(255,255,255,0.38)",
+            barText: "#ffffff",
+            highlightBg: "rgba(252,76,2,0.18)",
+            highlightBorder: "rgba(252,76,2,0.65)",
+            target: "rgba(255,255,255,0.7)",
+            workout: "#38bdf8",
+            full: "#fc4c02",
+            brand: "#fb923c",
+            text: "#ffffff",
+            bgCard: "rgba(15,23,42,0.65)"
+          }
+        : {
+            grid: "#1e293b",
+            zero: "#475569",
+            axis: "#94a3b8",
+            plan: "#475569",
+            barText: "#f8fafc",
+            highlightBg: "rgba(252,76,2,0.12)",
+            highlightBorder: "rgba(252,76,2,0.45)",
+            target: "#94a3b8",
+            workout: "#38bdf8",
+            full: "#fc4c02",
+            brand: "#fc4c02",
+            text: "#f8fafc",
+            bgCard: "#1e293b"
+          };
+
+      const wantMileage = mode === "mileage" || mode === "combined";
+      const wantPace = mode === "pace" || mode === "combined";
+
+      const mSvg = wantMileage ? _prepareChartSvgDataUrl("mileageChartContainer", palette) : null;
+      const pSvg = wantPace ? _prepareChartSvgDataUrl("paceChartContainer", palette) : null;
+
+      const [mImg, pImg] = await Promise.all([
+        mSvg ? _loadSvgImage(mSvg.url).catch(() => null) : Promise.resolve(null),
+        pSvg ? _loadSvgImage(pSvg.url).catch(() => null) : Promise.resolve(null)
+      ]);
+
+      const ctx = canvas.getContext("2d");
+
+      if (isStory) {
+        canvas.width = 750;
+        canvas.height = 1334;
+        ctx.clearRect(0, 0, 750, 1334);
+
+        ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 2;
+
+        const heading = mode === "mileage"
+          ? "MILEAGE PROGRESSION"
+          : (mode === "pace" ? "PACE PROGRESSION" : "MILEAGE & PACE");
+
+        // Compute layout height to center vertically
+        const chartW = 690;
+        const mDrawH = mImg ? Math.round(chartW * (mSvg.height / mSvg.width)) : 0;
+        const pDrawH = pImg ? Math.round(chartW * (pSvg.height / pSvg.width)) : 0;
+        const chartsH = (mImg ? mDrawH + 46 : 0) + (pImg ? pDrawH + 46 : 0) + (mImg && pImg ? 24 : 0);
+        const totalH = 190 + chartsH;
+        let curY = Math.max(96, Math.round((1334 - totalH) / 2)) + 26;
+
+        ctx.textAlign = "center";
+        ctx.font = "600 22px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
+        ctx.fillText(`${meta.seasonTitle.toUpperCase()}  •  ${heading}`, 375, curY);
+
+        curY += 68;
+        ctx.font = "bold 62px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(`${meta.totalMiles.toFixed(1)} mi`, 375, curY);
+
+        curY += 34;
+        ctx.font = "600 21px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.fillStyle = "#e2e8f0";
+        const subParts = [];
+        if (meta.adherencePct != null) subParts.push(`${meta.adherencePct}% of Plan`);
+        if (meta.avgPaceStr !== "--:--") subParts.push(`${meta.avgPaceStr} /mi avg`);
+        subParts.push(`${meta.runCount} runs`);
+        ctx.fillText(subParts.join("   •   "), 375, curY);
+
+        curY += 46;
+
+        if (mImg) {
+          ctx.textAlign = "left";
+          ctx.font = "bold 19px -apple-system, BlinkMacSystemFont, sans-serif";
+          ctx.fillStyle = "#ffffff";
+          ctx.fillText("WEEKLY MILEAGE", 34, curY);
+
+          ctx.textAlign = "right";
+          ctx.font = "600 15px -apple-system, BlinkMacSystemFont, sans-serif";
+          ctx.fillStyle = "#e2e8f0";
+          ctx.fillText(meta.hasPlan ? "■ Plan   ■ 3-WO   ■ Easy" : "■ Actual Miles", 716, curY);
+
+          curY += 14;
+          ctx.drawImage(mImg, 30, curY, chartW, mDrawH);
+          curY += mDrawH + 44;
+        }
+
+        if (pImg) {
+          ctx.textAlign = "left";
+          ctx.font = "bold 19px -apple-system, BlinkMacSystemFont, sans-serif";
+          ctx.fillStyle = "#ffffff";
+          ctx.fillText("PACE PROGRESSION", 34, curY);
+
+          ctx.textAlign = "right";
+          ctx.font = "600 15px -apple-system, BlinkMacSystemFont, sans-serif";
+          ctx.fillStyle = "#e2e8f0";
+          ctx.fillText(meta.hasPlan ? "— Target   ● Workout   ● Full" : "● Run Pace", 716, curY);
+
+          curY += 14;
+          ctx.drawImage(pImg, 30, curY, chartW, pDrawH);
+        }
+
+        ctx.textAlign = "left";
+        return;
+      }
+
+      // Solid Full Card (1080 x 1080)
+      canvas.width = 1080;
+      canvas.height = 1080;
+      const bg = ctx.createLinearGradient(0, 0, 1080, 1080);
+      bg.addColorStop(0, "#080d1a");
+      bg.addColorStop(0.5, "#0f172a");
+      bg.addColorStop(1, "#192438");
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, 1080, 1080);
+
+      const stripe = ctx.createLinearGradient(0, 0, 1080, 0);
+      stripe.addColorStop(0, "#ca2017");
+      stripe.addColorStop(0.5, "#fc4c02");
+      stripe.addColorStop(1, "#f59e0b");
+      ctx.fillStyle = stripe;
+      ctx.fillRect(0, 0, 1080, 12);
+
+      drawRoundRectHelper(ctx, 44, 44, 992, 992, 28);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.03)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Header
+      drawShipLogoCanvas(ctx, 78, 70, 52);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 28px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      const solidHeading = mode === "mileage"
+        ? "MILEAGE PROGRESSION"
+        : (mode === "pace" ? "PACE PROGRESSION" : "MILEAGE & PACE PROGRESSION");
+      ctx.fillText(solidHeading, 146, 100);
+
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "600 18px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillText(`${meta.seasonTitle.toUpperCase()}  •  SHIPSHAPE TRACKER`, 146, 126);
+
+      // Summary Stat Strip (y = 148, h = 92)
+      const tiles = [
+        {
+          label: "SEASON MILEAGE",
+          value: `${meta.totalMiles.toFixed(1)} mi`,
+          sub: meta.adherencePct != null ? `${meta.adherencePct}% of plan to date` : `${meta.runCount} runs logged`,
+          accent: "#38bdf8"
+        },
+        {
+          label: "AVG PACE",
+          value: meta.avgPaceStr !== "--:--" ? `${meta.avgPaceStr} /mi` : "--:--",
+          sub: "Season weighted avg",
+          accent: "#fc4c02"
+        },
+        {
+          label: "LOGGED RUNS",
+          value: `${meta.runCount}`,
+          sub: meta.hasPlan ? "Training block runs" : "Last 16 weeks",
+          accent: "#34d399"
+        }
+      ];
+      tiles.forEach((t, i) => {
+        const tx = 78 + i * 314;
+        drawRoundRectHelper(ctx, tx, 148, 294, 96, 16);
+        ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.font = "bold 13px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillStyle = t.accent;
+        ctx.fillText(t.label, tx + 18, 174);
+
+        ctx.font = "bold 32px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(t.value, tx + 18, 210);
+
+        ctx.font = "500 14px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillStyle = "#94a3b8";
+        ctx.fillText(t.sub, tx + 18, 233);
+      });
+
+      // Chart container area (y = 266 .. 948)
+      const drawChartPanel = (panelY, panelH, title, legend, imgObj, svgInfo) => {
+        drawRoundRectHelper(ctx, 78, panelY, 922, panelH, 18);
+        ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.font = "bold 17px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillStyle = "#f8fafc";
+        ctx.fillText(title, 102, panelY + 34);
+
+        ctx.textAlign = "right";
+        ctx.font = "600 14px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillStyle = "#94a3b8";
+        ctx.fillText(legend, 976, panelY + 34);
+        ctx.textAlign = "left";
+
+        if (imgObj && svgInfo) {
+          const maxW = 882;
+          const maxH = panelH - 58;
+          const ratio = Math.min(maxW / svgInfo.width, maxH / svgInfo.height);
+          const dw = Math.round(svgInfo.width * ratio);
+          const dh = Math.round(svgInfo.height * ratio);
+          const dx = 78 + Math.round((922 - dw) / 2);
+          const dy = panelY + 46 + Math.round((maxH - dh) / 2);
+          ctx.drawImage(imgObj, dx, dy, dw, dh);
+        }
+      };
+
+      if (mode === "combined") {
+        drawChartPanel(266, 310, "📈 WEEKLY MILEAGE", meta.hasPlan ? "Planned vs 3-WO & Easy" : "Actual Weekly Miles", mImg, mSvg);
+        drawChartPanel(594, 354, "⏱️ PACE PROGRESSION", meta.hasPlan ? "Target vs Workout vs Full" : "Run Pace Progression", pImg, pSvg);
+      } else if (mode === "mileage") {
+        drawChartPanel(266, 682, "📈 WEEKLY MILEAGE PROGRESSION", meta.hasPlan ? "Planned vs Actual 3-WO & Easy" : "Actual Weekly Miles", mImg, mSvg);
+      } else {
+        drawChartPanel(266, 682, "⏱️ PACE PROGRESSION", meta.hasPlan ? "Target vs Workout vs Warmup/Cooldown" : "Run Pace Progression", pImg, pSvg);
+      }
+
+      // Footer
+      ctx.font = "600 19px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillStyle = "#cbd5e1";
+      const athleteName = (appState.athlete && (appState.athlete.firstname || appState.athlete.lastname))
+        ? `${appState.athlete.firstname || ""} ${appState.athlete.lastname || ""}`.trim()
+        : "ShipShape Athlete";
+      ctx.fillText(`🏃 ${athleteName}`, 82, 996);
+
+      ctx.font = "500 17px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillStyle = "#64748b";
+      ctx.textAlign = "right";
+      ctx.fillText("ShipShape Marathon Tracker", 998, 996);
+      ctx.textAlign = "left";
+    }
+
+    async function renderChartSharePreview() {
+      const mode = appState.chartShareMode || "mileage";
+      const style = appState.chartShareStyle || "story";
+      const canvas = document.getElementById("chartShareCanvas");
+      const img = document.getElementById("chartShareImagePreview");
+      const wrap = document.getElementById("chartSharePreviewWrap");
+      const hintEl = document.getElementById("chartShareHint");
+      const titleEl = document.getElementById("chartCardDialogTitle");
+      if (!canvas || !img) return;
+
+      document.querySelectorAll(".chart-mode-tab").forEach(b => {
+        b.classList.toggle("active", b.dataset.mode === mode);
+      });
+      document.querySelectorAll(".chart-style-tab").forEach(b => {
+        b.classList.toggle("active", b.dataset.style === style);
+      });
+
+      if (titleEl) {
+        titleEl.textContent = mode === "mileage"
+          ? "📈 Mileage Progression Card"
+          : (mode === "pace" ? "⏱️ Pace Progression Card" : "📊 Mileage & Pace Card");
+      }
+      if (wrap) wrap.style.maxWidth = style === "story" ? "280px" : "440px";
+      img.style.aspectRatio = style === "story" ? "750 / 1334" : "1 / 1";
+      if (hintEl) {
+        hintEl.innerHTML = style === "story"
+          ? "✨ <em>Transparent PNG (750×1334) — no logo, ready to overlay on your Instagram Story!</em>"
+          : "🃏 <em>Standalone 1080×1080 square chart card with dark background and season summary.</em>";
+      }
+
+      await drawChartShareCard(canvas, mode, style);
+      try {
+        img.src = canvas.toDataURL("image/png");
+      } catch (_) { }
+    }
+
+    window.openChartShareModal = async function (mode = "mileage") {
+      appState.chartShareMode = mode;
+      const dialog = document.getElementById("chartCardDialog");
+      if (!dialog) return;
+      dialog.showModal();
+      await renderChartSharePreview();
+    };
+
+    window.changeChartShareMode = async function (mode) {
+      appState.chartShareMode = mode;
+      await renderChartSharePreview();
+    };
+
+    window.changeChartShareStyle = async function (style) {
+      appState.chartShareStyle = style;
+      await renderChartSharePreview();
+    };
+
+    function showChartShareToast(msg) {
+      const el = document.getElementById("chartShareToast");
+      if (!el) return;
+      el.textContent = msg;
+      el.style.display = "block";
+      clearTimeout(el._timer);
+      el._timer = setTimeout(() => {
+        el.style.display = "none";
+      }, 4500);
+    }
+
+    window.saveChartCardToPhotos = async function () {
+      const canvas = document.getElementById("chartShareCanvas");
+      if (!canvas) return;
+      const mode = appState.chartShareMode || "mileage";
+      const isStory = (appState.chartShareStyle || "story") === "story";
+      const filename = `shipshape-${mode}-${isStory ? "story" : "card"}-${getTodayYMD()}.png`;
+
+      canvas.toBlob(async (blob) => {
+        if (!blob) return;
+        const file = new File([blob], filename, { type: "image/png" });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          try {
+            await navigator.share({
+              files: [file],
+              title: `ShipShape ${mode} Progression`,
+              text: `ShipShape Training Progression`
+            });
+            showChartShareToast("Share sheet opened! Tap 'Save Image' to store in Photos.");
+            return;
+          } catch (err) {
+            if (err.name === "AbortError") return;
+          }
+        }
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showChartShareToast(`Saved ${filename} to Downloads!`);
+      }, "image/png");
+    };
+
+    window.downloadChartCardImage = function () {
+      const canvas = document.getElementById("chartShareCanvas");
+      if (!canvas) return;
+      const mode = appState.chartShareMode || "mileage";
+      const isStory = (appState.chartShareStyle || "story") === "story";
+      const filename = `shipshape-${mode}-${isStory ? "story" : "card"}-${getTodayYMD()}.png`;
+
+      canvas.toBlob((blob) => {
+        if (!blob) return;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showChartShareToast(`Downloaded ${filename}!`);
+      }, "image/png");
+    };
+
+    window.copyChartCardImage = async function () {
+      const canvas = document.getElementById("chartShareCanvas");
+      if (!canvas) return;
+      try {
+        canvas.toBlob(async (blob) => {
+          if (!blob) return;
+          if (navigator.clipboard && window.ClipboardItem) {
+            await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+            showChartShareToast("Chart card copied to clipboard!");
+          } else {
+            showChartShareToast("Clipboard image copy not supported on this browser. Use Download instead.");
+          }
+        }, "image/png");
+      } catch (err) {
+        showChartShareToast("Could not copy image: " + err.message);
+      }
+    };
+
     async function triggerSync() {
       const btn = document.getElementById("btnSyncNow");
       if (btn) {
@@ -7001,6 +7545,12 @@
       if (weekCardDialog) {
         document.getElementById("btnCloseWeekCardDialog").addEventListener("click", () => weekCardDialog.close());
         weekCardDialog.addEventListener("click", (e) => { if (e.target === weekCardDialog) weekCardDialog.close(); });
+      }
+
+      const chartCardDialog = document.getElementById("chartCardDialog");
+      if (chartCardDialog) {
+        document.getElementById("btnCloseChartCardDialog").addEventListener("click", () => chartCardDialog.close());
+        chartCardDialog.addEventListener("click", (e) => { if (e.target === chartCardDialog) chartCardDialog.close(); });
       }
 
       // 1. Load local browser IndexedDB vault (seasons + cached Strava activities)
