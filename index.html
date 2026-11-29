@@ -7010,13 +7010,13 @@
       const palette = isStory
         ? {
             grid: "rgba(255,255,255,0.22)",
-            zero: "rgba(255,255,255,0.45)",
-            axis: "rgba(255,255,255,0.9)",
-            plan: "rgba(255,255,255,0.38)",
+            zero: "rgba(255,255,255,0.5)",
+            axis: "#ffffff",
+            plan: "rgba(255,255,255,0.42)",
             barText: "#ffffff",
             highlightBg: "rgba(252,76,2,0.18)",
             highlightBorder: "rgba(252,76,2,0.65)",
-            target: "rgba(255,255,255,0.7)",
+            target: "rgba(255,255,255,0.75)",
             workout: "#38bdf8",
             full: "#fc4c02",
             brand: "#fb923c",
@@ -7026,8 +7026,8 @@
         : {
             grid: "#1e293b",
             zero: "#475569",
-            axis: "#94a3b8",
-            plan: "#475569",
+            axis: "#cbd5e1",
+            plan: "#64748b",
             barText: "#f8fafc",
             highlightBg: "rgba(252,76,2,0.12)",
             highlightBorder: "rgba(252,76,2,0.45)",
@@ -7038,6 +7038,50 @@
             text: "#f8fafc",
             bgCard: "#1e293b"
           };
+
+      const drawColoredLegend = (rightX, y, items, fontStr, textColor) => {
+        ctx.save();
+        ctx.font = fontStr;
+        ctx.textAlign = "left";
+        const gap = 16;
+        const dotR = 5;
+        const dotGap = 6;
+        const widths = items.map(it => dotR * 2 + dotGap + ctx.measureText(it.label).width);
+        const totalW = widths.reduce((s, w) => s + w, 0) + Math.max(0, items.length - 1) * gap;
+        let x = rightX - totalW;
+        items.forEach((it, idx) => {
+          ctx.fillStyle = it.color;
+          if (it.shape === "line") {
+            ctx.fillRect(x, y - 6, dotR * 2 + 2, 3);
+          } else if (it.shape === "square") {
+            ctx.fillRect(x, y - 10, dotR * 2, dotR * 2);
+          } else {
+            ctx.beginPath();
+            ctx.arc(x + dotR, y - 5, dotR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.fillStyle = textColor;
+          ctx.fillText(it.label, x + dotR * 2 + dotGap, y);
+          x += widths[idx] + gap;
+        });
+        ctx.restore();
+      };
+
+      const mileageLegendItems = meta.hasPlan
+        ? [
+            { label: "Plan", color: palette.plan, shape: "square" },
+            { label: "3-WO", color: palette.full, shape: "square" },
+            { label: "Easy", color: palette.workout, shape: "square" }
+          ]
+        : [{ label: "Actual Miles", color: palette.full, shape: "square" }];
+
+      const paceLegendItems = meta.hasPlan
+        ? [
+            { label: "Target", color: palette.target, shape: "line" },
+            { label: "Workout", color: palette.workout, shape: "dot" },
+            { label: "Full", color: palette.full, shape: "dot" }
+          ]
+        : [{ label: "Run Pace", color: palette.full, shape: "dot" }];
 
       const wantMileage = mode === "mileage" || mode === "combined";
       const wantPace = mode === "pace" || mode === "combined";
@@ -7101,10 +7145,7 @@
           ctx.fillStyle = "#ffffff";
           ctx.fillText("WEEKLY MILEAGE", 34, curY);
 
-          ctx.textAlign = "right";
-          ctx.font = "600 15px -apple-system, BlinkMacSystemFont, sans-serif";
-          ctx.fillStyle = "#e2e8f0";
-          ctx.fillText(meta.hasPlan ? "■ Plan   ■ 3-WO   ■ Easy" : "■ Actual Miles", 716, curY);
+          drawColoredLegend(716, curY, mileageLegendItems, "600 15px -apple-system, BlinkMacSystemFont, sans-serif", "#ffffff");
 
           curY += 14;
           ctx.drawImage(mImg, 30, curY, chartW, mDrawH);
@@ -7117,10 +7158,7 @@
           ctx.fillStyle = "#ffffff";
           ctx.fillText("PACE PROGRESSION", 34, curY);
 
-          ctx.textAlign = "right";
-          ctx.font = "600 15px -apple-system, BlinkMacSystemFont, sans-serif";
-          ctx.fillStyle = "#e2e8f0";
-          ctx.fillText(meta.hasPlan ? "— Target   ● Workout   ● Full" : "● Run Pace", 716, curY);
+          drawColoredLegend(716, curY, paceLegendItems, "600 15px -apple-system, BlinkMacSystemFont, sans-serif", "#ffffff");
 
           curY += 14;
           ctx.drawImage(pImg, 30, curY, chartW, pDrawH);
@@ -7211,7 +7249,7 @@
       });
 
       // Chart container area (y = 266 .. 948)
-      const drawChartPanel = (panelY, panelH, title, legend, imgObj, svgInfo) => {
+      const drawChartPanel = (panelY, panelH, title, legendItems, imgObj, svgInfo) => {
         drawRoundRectHelper(ctx, 78, panelY, 922, panelH, 18);
         ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
         ctx.fill();
@@ -7223,11 +7261,7 @@
         ctx.fillStyle = "#f8fafc";
         ctx.fillText(title, 102, panelY + 34);
 
-        ctx.textAlign = "right";
-        ctx.font = "600 14px -apple-system, BlinkMacSystemFont, sans-serif";
-        ctx.fillStyle = "#94a3b8";
-        ctx.fillText(legend, 976, panelY + 34);
-        ctx.textAlign = "left";
+        drawColoredLegend(976, panelY + 34, legendItems, "600 14px -apple-system, BlinkMacSystemFont, sans-serif", "#cbd5e1");
 
         if (imgObj && svgInfo) {
           const maxW = 882;
@@ -7242,12 +7276,12 @@
       };
 
       if (mode === "combined") {
-        drawChartPanel(266, 310, "📈 WEEKLY MILEAGE", meta.hasPlan ? "Planned vs 3-WO & Easy" : "Actual Weekly Miles", mImg, mSvg);
-        drawChartPanel(594, 354, "⏱️ PACE PROGRESSION", meta.hasPlan ? "Target vs Workout vs Full" : "Run Pace Progression", pImg, pSvg);
+        drawChartPanel(266, 310, "📈 WEEKLY MILEAGE", mileageLegendItems, mImg, mSvg);
+        drawChartPanel(594, 354, "⏱️ PACE PROGRESSION", paceLegendItems, pImg, pSvg);
       } else if (mode === "mileage") {
-        drawChartPanel(266, 682, "📈 WEEKLY MILEAGE PROGRESSION", meta.hasPlan ? "Planned vs Actual 3-WO & Easy" : "Actual Weekly Miles", mImg, mSvg);
+        drawChartPanel(266, 682, "📈 WEEKLY MILEAGE PROGRESSION", mileageLegendItems, mImg, mSvg);
       } else {
-        drawChartPanel(266, 682, "⏱️ PACE PROGRESSION", meta.hasPlan ? "Target vs Workout vs Warmup/Cooldown" : "Run Pace Progression", pImg, pSvg);
+        drawChartPanel(266, 682, "⏱️ PACE PROGRESSION", paceLegendItems, pImg, pSvg);
       }
 
       // Footer
