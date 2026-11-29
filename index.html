@@ -4698,6 +4698,7 @@
         const weekInspectArg = week.planWeek
           ? `'plan:${week.planWeek.week_number}'`
           : `'cal:${week.startYMD}'`;
+        const weekCardBtnLabel = week.startYMD > ctx.todayYMD ? "📸 Review" : "📸 Recap";
 
         rowsHtml += `
           <tr>
@@ -4709,8 +4710,8 @@
                 <div style="font-size:0.72rem;color:var(--text-muted);">${week.weekRunCount} run${week.weekRunCount === 1 ? "" : "s"}</div>
                 ${pctHtml}
                 <div style="display:flex; gap:0.25rem; flex-wrap:wrap; justify-content:center; margin-top:0.25rem;">
-                  <button class="btn" style="padding:0.18rem 0.42rem;font-size:0.68rem;" title="Share Weekly Recap Card" onclick="openWeekShareModal('${week.startYMD}', event)">
-                    📸 Recap
+                  <button class="btn" style="padding:0.18rem 0.42rem;font-size:0.68rem;" title="Share Weekly ${week.startYMD > ctx.todayYMD ? "Review" : "Recap"} Card" onclick="openWeekShareModal('${week.startYMD}', event)">
+                    ${weekCardBtnLabel}
                   </button>
                   <button class="btn" style="padding:0.18rem 0.42rem;font-size:0.68rem;" onclick="inspectCalendarWeek(${weekInspectArg})">
                     Week →
@@ -4768,6 +4769,7 @@
         const weekInspectArg = week.planWeek
           ? `'plan:${week.planWeek.week_number}'`
           : `'cal:${week.startYMD}'`;
+        const mobileCardBtnLabel = week.startYMD > ctx.todayYMD ? "📸 Review" : "📸 Recap";
 
         return `
           <details class="mobile-week-card ${cardCls}" ${isOpen ? "open" : ""} ontoggle="toggleCalendarWeekDetails('${escapeHtml(week.startYMD)}', this.open)">
@@ -4787,7 +4789,7 @@
                 <span>${escapeHtml(week.label)}</span>
                 <div style="display:flex; gap:0.35rem; align-items:center;">
                   <button class="btn" style="padding:0.22rem 0.52rem;font-size:0.72rem;" onclick="openWeekShareModal('${week.startYMD}', event)">
-                    📸 Recap
+                    ${mobileCardBtnLabel}
                   </button>
                   <button class="btn" style="padding:0.22rem 0.55rem;font-size:0.72rem;" onclick="inspectCalendarWeek(${weekInspectArg})">
                     Week Deep-Dive →
@@ -5002,6 +5004,7 @@
         : `Total Logged This Week: <strong style="color:var(--strava);">${week.actualTotalMiles.toFixed(2)} mi</strong>`;
       const btnWeekRecap = document.getElementById("btnWeekDeepDiveRecap");
       if (btnWeekRecap) {
+        btnWeekRecap.textContent = week.startYMD > ctx.todayYMD ? "📸 Weekly Review" : "📸 Weekly Recap";
         btnWeekRecap.onclick = (e) => openWeekShareModal(week.startYMD, e);
       }
 
@@ -6208,12 +6211,15 @@
       const avgPaceStr = formatPaceFromSecPerMile(avgPaceSec);
       const pct = plannedTotalMiles > 0 ? Math.round((totalMiles / plannedTotalMiles) * 100) : null;
       const rangeLabel = `${formatShortDate(monYMD)} – ${formatShortDate(sunYMD)}`;
-      const weekTitle = planWeek ? `Week ${planWeek.week_number} Recap` : "Weekly Recap";
+      const isFutureWeek = monYMD > todayYMD;
+      const modeWord = isFutureWeek ? "Review" : "Recap";
+      const weekTitle = planWeek ? `Week ${planWeek.week_number} ${modeWord}` : `Weekly ${modeWord}`;
 
       return {
         startYMD: monYMD,
         endYMD: sunYMD,
         weekNumber: planWeek ? planWeek.week_number : null,
+        isFutureWeek,
         weekTitle,
         rangeLabel,
         days,
@@ -6286,15 +6292,22 @@
       curY += 72;
       ctx.font = "bold 70px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
       ctx.fillStyle = "#ffffff";
-      ctx.fillText(`${w.totalMiles.toFixed(1)} mi`, 375, curY);
+      const isPlannedPreview = w.isFutureWeek && w.totalMiles === 0 && w.plannedTotalMiles > 0;
+      ctx.fillText(isPlannedPreview ? `${w.plannedTotalMiles.toFixed(1)} mi` : `${w.totalMiles.toFixed(1)} mi`, 375, curY);
 
       curY += 34;
       ctx.font = "600 22px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
       ctx.fillStyle = "#e2e8f0";
       const subParts = [];
-      if (w.plannedTotalMiles > 0) subParts.push(`Goal: ${w.plannedTotalMiles} mi`);
-      if (w.avgPaceStr !== "--:--") subParts.push(`${w.avgPaceStr} /mi`);
-      if (w.totalMovingSec > 0) subParts.push(formatDuration(w.totalMovingSec));
+      if (isPlannedPreview) {
+        subParts.push("Planned Goal");
+        const workoutDays = w.days.filter(d => d.planned).length;
+        if (workoutDays > 0) subParts.push(`${workoutDays} scheduled workouts`);
+      } else {
+        if (w.plannedTotalMiles > 0) subParts.push(`Goal: ${w.plannedTotalMiles} mi`);
+        if (w.avgPaceStr !== "--:--") subParts.push(`${w.avgPaceStr} /mi`);
+        if (w.totalMovingSec > 0) subParts.push(formatDuration(w.totalMovingSec));
+      }
       ctx.fillText(subParts.join("   •   ") || `${w.totalRunCount} runs`, 375, curY);
 
       // Divider line
@@ -6432,9 +6445,10 @@
       ctx.fillText(`${w.rangeLabel.toUpperCase()}  •  SHIPSHAPE TRACKER`, 146, 128);
 
       // Right badge
-      const badgeTextStr = w.pct != null ? `${w.pct}% OF GOAL` : `${w.totalRunCount} RUNS`;
-      const badgeColor = w.pct == null ? "#38bdf8" : (w.pct >= 90 ? "#34d399" : (w.pct >= 50 ? "#fbbf24" : "#f87171"));
-      const badgeBg = w.pct == null ? "rgba(56,189,248,0.18)" : (w.pct >= 90 ? "rgba(16,185,129,0.2)" : (w.pct >= 50 ? "rgba(245,158,11,0.2)" : "rgba(239,68,68,0.2)"));
+      const isUpcoming = w.isFutureWeek && w.totalMiles === 0;
+      const badgeTextStr = isUpcoming ? "UPCOMING" : (w.pct != null ? `${w.pct}% OF GOAL` : `${w.totalRunCount} RUNS`);
+      const badgeColor = (isUpcoming || w.pct == null) ? "#38bdf8" : (w.pct >= 90 ? "#34d399" : (w.pct >= 50 ? "#fbbf24" : "#f87171"));
+      const badgeBg = (isUpcoming || w.pct == null) ? "rgba(56,189,248,0.18)" : (w.pct >= 90 ? "rgba(16,185,129,0.2)" : (w.pct >= 50 ? "rgba(245,158,11,0.2)" : "rgba(239,68,68,0.2)"));
       ctx.font = "bold 17px -apple-system, BlinkMacSystemFont, sans-serif";
       const bw = Math.max(150, ctx.measureText(badgeTextStr).width + 36);
       const bx = 998 - bw;
