@@ -1857,6 +1857,9 @@
           <label for="weekSelect" style="font-weight: 600; font-size: 0.9rem;">Select Week:</label>
           <select id="weekSelect" class="week-select"></select>
           <span id="weekFocusSummary" style="font-size: 0.85rem; color: var(--text-muted);"></span>
+          <button class="btn" id="btnWeekDeepDiveRecap" type="button" style="margin-left:auto; padding:0.35rem 0.7rem; font-size:0.8rem;">
+            📸 Weekly Recap
+          </button>
         </div>
         <div class="days-grid" id="weekDaysGrid"></div>
       </section>
@@ -1987,6 +1990,52 @@
         </button>
       </div>
       <div id="dayShareToast" class="day-share-toast" style="display:none;"></div>
+    </div>
+  </dialog>
+
+  <!-- Dialog: Weekly Recap Share Card -->
+  <dialog id="weekCardDialog" style="width: min(760px, 95vw);">
+    <div class="dialog-header">
+      <div>
+        <strong id="weekCardDialogTitle" style="font-size:1.08rem;">Weekly Recap Card</strong>
+        <div id="weekCardDialogSub" style="font-size:0.78rem; color:var(--text-muted); margin-top:0.15rem;">7-day training breakdown</div>
+      </div>
+      <button class="btn" id="btnCloseWeekCardDialog" type="button">✕ Close</button>
+    </div>
+    <div class="dialog-body" id="weekCardDialogBody" style="padding: 1.25rem;">
+      <div id="weekCardDialogMetrics"></div>
+      <div style="display:flex; justify-content:center; margin: 1rem 0 0.85rem 0;">
+        <div class="btn-style-group" role="group" aria-label="Weekly Card Style">
+          <button type="button" class="btn-style-tab week-style-tab active" data-style="story" onclick="changeWeekShareStyle('story')">📱 Story Overlay (Transparent)</button>
+          <button type="button" class="btn-style-tab week-style-tab" data-style="solid" onclick="changeWeekShareStyle('solid')">🃏 Full Card (Solid)</button>
+        </div>
+      </div>
+      <div style="text-align:center;">
+        <div id="weekSharePreviewWrap" class="canvas-preview-checkerboard" style="padding:0.75rem; border-radius:18px; border:1px solid var(--border); display:inline-block; max-width:280px; width:100%; box-shadow:0 12px 36px rgba(0,0,0,0.28); margin:0 auto; transition:max-width 0.2s ease;">
+          <canvas id="weekShareCanvas" width="750" height="1334" style="display:none;"></canvas>
+          <img id="weekShareImagePreview" alt="Weekly Recap Story Sticker"
+               style="width:100%; aspect-ratio:750/1334; border-radius:12px; display:block; margin:0 auto; cursor:pointer;"
+               title="Tap or right-click to save to Photos / copy" onclick="saveWeekCardToPhotos()" />
+        </div>
+        <div id="weekShareHint" style="font-size:0.76rem; color:var(--text-muted); margin-top:0.55rem;">
+          ✨ <em>Transparent PNG (750×1334) — no logo, shows every day's workout, ready to overlay on your Instagram Story!</em>
+        </div>
+      </div>
+      <div class="share-actions-bar">
+        <button class="btn btn-strava" type="button" onclick="saveWeekCardToPhotos()">
+          📱 Save to Photos / Share
+        </button>
+        <button class="btn" type="button" onclick="downloadWeekCardImage()">
+          ⬇️ Download PNG
+        </button>
+        <button class="btn" type="button" onclick="copyWeekCardImage()">
+          📋 Copy Image
+        </button>
+        <button class="btn" type="button" onclick="copyWeekCardText()">
+          📝 Copy Text Summary
+        </button>
+      </div>
+      <div id="weekShareToast" class="day-share-toast" style="display:none;"></div>
     </div>
   </dialog>
 
@@ -4659,9 +4708,14 @@
                 <div class="cal-week-miles">${week.weekMiles.toFixed(1)} mi</div>
                 <div style="font-size:0.72rem;color:var(--text-muted);">${week.weekRunCount} run${week.weekRunCount === 1 ? "" : "s"}</div>
                 ${pctHtml}
-                <button class="btn" style="margin-top:0.25rem;padding:0.18rem 0.45rem;font-size:0.68rem;" onclick="inspectCalendarWeek(${weekInspectArg})">
-                  Week →
-                </button>
+                <div style="display:flex; gap:0.25rem; flex-wrap:wrap; justify-content:center; margin-top:0.25rem;">
+                  <button class="btn" style="padding:0.18rem 0.42rem;font-size:0.68rem;" title="Share Weekly Recap Card" onclick="openWeekShareModal('${week.startYMD}', event)">
+                    📸 Recap
+                  </button>
+                  <button class="btn" style="padding:0.18rem 0.42rem;font-size:0.68rem;" onclick="inspectCalendarWeek(${weekInspectArg})">
+                    Week →
+                  </button>
+                </div>
               </div>
             </td>
           </tr>
@@ -4731,9 +4785,14 @@
             <div class="mobile-week-body">
               <div class="mobile-week-meta-row">
                 <span>${escapeHtml(week.label)}</span>
-                <button class="btn" style="padding:0.22rem 0.55rem;font-size:0.72rem;" onclick="inspectCalendarWeek(${weekInspectArg})">
-                  Week Deep-Dive →
-                </button>
+                <div style="display:flex; gap:0.35rem; align-items:center;">
+                  <button class="btn" style="padding:0.22rem 0.52rem;font-size:0.72rem;" onclick="openWeekShareModal('${week.startYMD}', event)">
+                    📸 Recap
+                  </button>
+                  <button class="btn" style="padding:0.22rem 0.55rem;font-size:0.72rem;" onclick="inspectCalendarWeek(${weekInspectArg})">
+                    Week Deep-Dive →
+                  </button>
+                </div>
               </div>
               ${daysCardsHtml}
             </div>
@@ -4941,6 +5000,10 @@
       document.getElementById("weekFocusSummary").innerHTML = week.summary
         ? `Planned: <strong>${week.summary.total_miles} mi</strong> (${week.summary.workout_miles} WO + ${week.summary.easy_miles} Easy) • Actual Logged: <strong style="color:var(--strava);">${week.actualTotalMiles.toFixed(2)} mi</strong>`
         : `Total Logged This Week: <strong style="color:var(--strava);">${week.actualTotalMiles.toFixed(2)} mi</strong>`;
+      const btnWeekRecap = document.getElementById("btnWeekDeepDiveRecap");
+      if (btnWeekRecap) {
+        btnWeekRecap.onclick = (e) => openWeekShareModal(week.startYMD, e);
+      }
 
       const grid = document.getElementById("weekDaysGrid");
       grid.innerHTML = DAY_NAMES.map(dayName => {
@@ -5895,7 +5958,7 @@
       const wrap = document.getElementById("daySharePreviewWrap");
       if (wrap) wrap.style.maxWidth = style === "story" ? "280px" : "440px";
       if (img) img.style.aspectRatio = style === "story" ? "750 / 1334" : "1 / 1";
-      document.querySelectorAll(".btn-style-tab").forEach(b => {
+      document.querySelectorAll("#dayCardDialog .btn-style-tab").forEach(b => {
         b.classList.toggle("active", b.dataset.style === style);
       });
       drawDayShareCard(canvas, d, style);
@@ -5906,7 +5969,7 @@
 
     window.changeDayShareStyle = function (style) {
       appState.dayShareStyle = style;
-      document.querySelectorAll(".btn-style-tab").forEach(b => {
+      document.querySelectorAll("#dayCardDialog .btn-style-tab").forEach(b => {
         b.classList.toggle("active", b.dataset.style === style);
       });
       const hintEl = document.getElementById("dayShareHint");
@@ -6062,6 +6125,727 @@
       }, 4500);
     }
 
+    /* =========================================================================
+     * Weekly Recap Share Card (Story Overlay Transparent + Solid Full Card)
+     * ========================================================================= */
+    function getWeekRecapData(startYMD) {
+      const monYMD = getMondayOfYMD(startYMD);
+      const sunYMD = addDays(monYMD, 6);
+      const todayYMD = getTodayYMD();
+      const ctx = buildDashboardContext();
+      const planWeek = (ctx.planModel && ctx.planModel.weeks)
+        ? ctx.planModel.weeks.find(w => w.startYMD === monYMD)
+        : null;
+
+      let totalMiles = 0;
+      let totalMovingSec = 0;
+      let totalRunCount = 0;
+      let totalElevation = 0;
+      let plannedTotalMiles = planWeek && planWeek.summary ? planWeek.summary.total_miles : 0;
+
+      const days = DAY_NAMES.map((dayName, idx) => {
+        const dateYMD = addDays(monYMD, idx);
+        const dayDetail = getDayDetailData(dateYMD);
+        totalMiles += dayDetail.actualMiles;
+        totalMovingSec += dayDetail.actualMovingSec;
+        totalRunCount += dayDetail.runActivities.length;
+        totalElevation += dayDetail.totalElevation || 0;
+
+        let shortWorkout = "Rest";
+        if (dayDetail.planned) {
+          const t = dayDetail.planned.type || "Workout";
+          const desc = dayDetail.planned.description || "";
+          if (/yasso/i.test(desc)) shortWorkout = "Yasso 800s";
+          else if (/400m.*800m.*1600m/i.test(desc)) shortWorkout = "Track Pyramid";
+          else if (/fartlek/i.test(desc)) shortWorkout = "Fartlek";
+          else shortWorkout = t;
+        } else if (dayDetail.actualMiles > 0) {
+          const first = dayDetail.runActivities[0];
+          shortWorkout = (first && first.name && first.name.length <= 22) ? first.name : "Run";
+        }
+
+        const sortedRuns = [...(dayDetail.runActivities || [])].sort((a, b) =>
+          (a.start_date_local || a.start_date || "").localeCompare(b.start_date_local || b.start_date || "")
+        );
+        const isSplitWorkoutDay =
+          dayName === "Tuesday" ||
+          dayName === "Thursday" ||
+          Boolean(dayDetail.planned && ["Speed Work", "Tempo", "Hill"].includes(dayDetail.planned.type));
+        const individualRuns = (isSplitWorkoutDay && sortedRuns.length > 1)
+          ? sortedRuns.map(r => {
+              const mi = metersToMiles(r.distance);
+              const sec = r.moving_time || 0;
+              const paceStr = formatPaceFromSecPerMile(mi > 0 ? sec / mi : null);
+              const rawName = (r.name || "Run").trim();
+              let label = rawName;
+              if (/warm\s*-?\s*up|\bwu\b/i.test(rawName)) label = "Warmup";
+              else if (/cool\s*-?\s*down|kooldown|\bcd\b/i.test(rawName)) label = "Cooldown";
+              return { name: rawName, label, miles: mi, movingSec: sec, paceStr };
+            })
+          : [];
+
+        return {
+          dayName,
+          shortDay: dayName.slice(0, 3).toUpperCase(),
+          dateYMD,
+          planned: dayDetail.planned,
+          targetMi: dayDetail.targetMi,
+          targetPaceStr: dayDetail.targetPaceStr,
+          actualMiles: dayDetail.actualMiles,
+          actualMovingSec: dayDetail.actualMovingSec,
+          actualPaceStr: dayDetail.actualPaceStr,
+          runCount: dayDetail.runActivities.length,
+          individualRuns,
+          statusClass: dayDetail.statusClass,
+          statusLabel: dayDetail.statusLabel,
+          shortWorkout,
+          isPast: dateYMD < todayYMD,
+          isToday: dateYMD === todayYMD
+        };
+      });
+
+      const avgPaceSec = totalMiles > 0 ? totalMovingSec / totalMiles : null;
+      const avgPaceStr = formatPaceFromSecPerMile(avgPaceSec);
+      const pct = plannedTotalMiles > 0 ? Math.round((totalMiles / plannedTotalMiles) * 100) : null;
+      const rangeLabel = `${formatShortDate(monYMD)} – ${formatShortDate(sunYMD)}`;
+      const weekTitle = planWeek ? `Week ${planWeek.week_number} Recap` : "Weekly Recap";
+
+      return {
+        startYMD: monYMD,
+        endYMD: sunYMD,
+        weekNumber: planWeek ? planWeek.week_number : null,
+        weekTitle,
+        rangeLabel,
+        days,
+        totalMiles,
+        totalMovingSec,
+        totalRunCount,
+        totalElevation,
+        avgPaceStr,
+        plannedTotalMiles,
+        pct
+      };
+    }
+
+    function buildWeekTextSummary(w) {
+      const lines = [
+        `🏃 ${w.weekTitle} (${w.rangeLabel})`,
+        `Total: ${w.totalMiles.toFixed(1)} mi${w.plannedTotalMiles > 0 ? ` / ${w.plannedTotalMiles} mi goal (${w.pct}%)` : ""} • ${w.avgPaceStr}/mi avg • ${formatDuration(w.totalMovingSec)}`,
+        ""
+      ];
+      w.days.forEach(d => {
+        if (d.individualRuns && d.individualRuns.length > 1) {
+          const goalPart = d.targetMi > 0 ? ` (Goal: ${d.targetMi.toFixed(1)} mi)` : "";
+          lines.push(`${d.shortDay} • ${d.shortWorkout}: ${d.actualMiles.toFixed(2)} mi total${goalPart}`);
+          d.individualRuns.forEach(r => {
+            lines.push(`  • ${r.label}: ${r.miles.toFixed(2)} mi @ ${r.paceStr}/mi`);
+          });
+        } else if (d.actualMiles > 0) {
+          const goalPart = d.targetMi > 0 ? ` (Goal: ${d.targetMi.toFixed(1)} mi)` : "";
+          lines.push(`${d.shortDay} • ${d.shortWorkout}: ${d.actualMiles.toFixed(2)} mi @ ${d.actualPaceStr}/mi${goalPart}`);
+        } else if (d.planned) {
+          lines.push(`${d.shortDay} • ${d.shortWorkout}: ${d.isPast ? "Missed" : "Planned"} (${d.targetMi.toFixed(1)} mi)`);
+        } else {
+          lines.push(`${d.shortDay} • Rest`);
+        }
+      });
+      return lines.join("\n");
+    }
+
+    function drawWeekStoryOverlay(canvas, w) {
+      canvas.width = 750;
+      canvas.height = 1334;
+      const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, 750, 1334);
+
+      ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 2;
+
+      // Compute dynamic row heights so split Tue/Thu runs always fit cleanly and stay vertically centered
+      const subLineH = 28;
+      const rowHeights = w.days.map(d => {
+        if (d.individualRuns && d.individualRuns.length > 1) {
+          return 58 + d.individualRuns.length * subLineH + 14;
+        }
+        return d.targetMi > 0 || d.actualMiles > 0 ? 94 : 74;
+      });
+      const listTotalH = rowHeights.reduce((s, h) => s + h, 0);
+      const headerBlockH = 178;
+      const totalBlockH = headerBlockH + listTotalH;
+      let curY = Math.max(76, Math.round((1334 - totalBlockH) / 2)) + 24;
+
+      // Top Centered Hero Summary
+      ctx.textAlign = "center";
+
+      ctx.font = "600 22px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+      ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
+      ctx.fillText(`${w.weekTitle.toUpperCase()}  •  ${w.rangeLabel.toUpperCase()}`, 375, curY);
+
+      curY += 72;
+      ctx.font = "bold 70px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(`${w.totalMiles.toFixed(1)} mi`, 375, curY);
+
+      curY += 34;
+      ctx.font = "600 22px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+      ctx.fillStyle = "#e2e8f0";
+      const subParts = [];
+      if (w.plannedTotalMiles > 0) subParts.push(`Goal: ${w.plannedTotalMiles} mi`);
+      if (w.avgPaceStr !== "--:--") subParts.push(`${w.avgPaceStr} /mi`);
+      if (w.totalMovingSec > 0) subParts.push(formatDuration(w.totalMovingSec));
+      ctx.fillText(subParts.join("   •   ") || `${w.totalRunCount} runs`, 375, curY);
+
+      // Divider line
+      curY += 32;
+      ctx.save();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.32)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(64, curY);
+      ctx.lineTo(686, curY);
+      ctx.stroke();
+      ctx.restore();
+
+      // 7-Day Workout Breakdown
+      curY += 38;
+
+      w.days.forEach((d, idx) => {
+        const yTop = curY;
+        const rh = rowHeights[idx];
+        const hasSplits = d.individualRuns && d.individualRuns.length > 1;
+
+        // Left: Day + Workout Type
+        ctx.textAlign = "left";
+        ctx.font = "bold 25px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+        ctx.fillStyle = d.actualMiles > 0 ? "#ffffff" : "rgba(255, 255, 255, 0.65)";
+        ctx.fillText(d.shortDay, 64, yTop + 4);
+
+        ctx.font = "600 22px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+        ctx.fillStyle = d.actualMiles > 0 ? "#e2e8f0" : "rgba(255, 255, 255, 0.55)";
+        const typeLabel = d.shortWorkout.length > 18 ? d.shortWorkout.slice(0, 17) + "…" : d.shortWorkout;
+        ctx.fillText(typeLabel, 148, yTop + 4);
+
+        if (hasSplits) {
+          // Right: Total miles for the split workout day
+          ctx.textAlign = "right";
+          ctx.font = "bold 25px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+          ctx.fillStyle = "#ffffff";
+          ctx.fillText(`${d.actualMiles.toFixed(2)} mi`, 686, yTop + 4);
+
+          // Individual runs (Warmup, Workout, Cooldown, etc.)
+          d.individualRuns.forEach((r, rIdx) => {
+            const ry = yTop + 34 + rIdx * subLineH;
+            ctx.textAlign = "left";
+            ctx.font = "500 18px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+            ctx.fillStyle = "rgba(226, 232, 240, 0.88)";
+            const lbl = r.label.length > 22 ? r.label.slice(0, 21) + "…" : r.label;
+            ctx.fillText(`• ${lbl}`, 148, ry);
+
+            ctx.textAlign = "right";
+            ctx.font = "600 18px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+            ctx.fillStyle = "#ffffff";
+            ctx.fillText(`${r.miles.toFixed(2)} mi  @  ${r.paceStr}/mi`, 686, ry);
+          });
+        } else {
+          // Secondary line under workout type (Goal miles if planned)
+          if (d.targetMi > 0) {
+            ctx.textAlign = "left";
+            ctx.font = "500 18px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+            ctx.fillStyle = "rgba(226, 232, 240, 0.78)";
+            const paceGoal = d.targetPaceStr ? ` @ ${d.targetPaceStr}/mi` : "";
+            ctx.fillText(`Goal: ${d.targetMi.toFixed(1)} mi${paceGoal}`, 148, yTop + 31);
+          }
+
+          // Right: Actual Miles & Pace
+          ctx.textAlign = "right";
+          if (d.actualMiles > 0) {
+            ctx.font = "bold 26px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+            ctx.fillStyle = "#ffffff";
+            ctx.fillText(`${d.actualMiles.toFixed(2)} mi`, 686, yTop + 4);
+
+            ctx.font = "600 19px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+            ctx.fillStyle = "#e2e8f0";
+            ctx.fillText(`${d.actualPaceStr} /mi`, 686, yTop + 31);
+          } else {
+            ctx.font = "600 22px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+            ctx.fillStyle = "rgba(255, 255, 255, 0.5)";
+            ctx.fillText(d.planned ? (d.isPast ? "—" : "Scheduled") : "Rest", 686, yTop + 4);
+          }
+        }
+
+        // Subtle row separator
+        if (idx < w.days.length - 1) {
+          const sepY = yTop + rh - 24;
+          ctx.save();
+          ctx.shadowBlur = 0;
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(64, sepY);
+          ctx.lineTo(686, sepY);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        curY += rh;
+      });
+      ctx.textAlign = "left";
+    }
+
+    function drawWeekSolidCard(canvas, w) {
+      canvas.width = 1080;
+      canvas.height = 1080;
+      const ctx = canvas.getContext("2d");
+
+      const bg = ctx.createLinearGradient(0, 0, 1080, 1080);
+      bg.addColorStop(0, "#080d1a");
+      bg.addColorStop(0.5, "#0f172a");
+      bg.addColorStop(1, "#192438");
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, 1080, 1080);
+
+      const stripe = ctx.createLinearGradient(0, 0, 1080, 0);
+      stripe.addColorStop(0, "#ca2017");
+      stripe.addColorStop(0.5, "#fc4c02");
+      stripe.addColorStop(1, "#f59e0b");
+      ctx.fillStyle = stripe;
+      ctx.fillRect(0, 0, 1080, 12);
+
+      drawRoundRectHelper(ctx, 44, 44, 992, 992, 28);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.03)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Header
+      drawShipLogoCanvas(ctx, 78, 70, 52);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 30px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      ctx.fillText(w.weekTitle.toUpperCase(), 146, 102);
+
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "600 18px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillText(`${w.rangeLabel.toUpperCase()}  •  SHIPSHAPE TRACKER`, 146, 128);
+
+      // Right badge
+      const badgeTextStr = w.pct != null ? `${w.pct}% OF GOAL` : `${w.totalRunCount} RUNS`;
+      const badgeColor = w.pct == null ? "#38bdf8" : (w.pct >= 90 ? "#34d399" : (w.pct >= 50 ? "#fbbf24" : "#f87171"));
+      const badgeBg = w.pct == null ? "rgba(56,189,248,0.18)" : (w.pct >= 90 ? "rgba(16,185,129,0.2)" : (w.pct >= 50 ? "rgba(245,158,11,0.2)" : "rgba(239,68,68,0.2)"));
+      ctx.font = "bold 17px -apple-system, BlinkMacSystemFont, sans-serif";
+      const bw = Math.max(150, ctx.measureText(badgeTextStr).width + 36);
+      const bx = 998 - bw;
+      drawRoundRectHelper(ctx, bx, 76, bw, 42, 21);
+      ctx.fillStyle = badgeBg;
+      ctx.fill();
+      ctx.strokeStyle = badgeColor;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = badgeColor;
+      ctx.textAlign = "center";
+      ctx.fillText(badgeTextStr, bx + bw / 2, 103);
+      ctx.textAlign = "left";
+
+      // 3 Summary Stat Tiles (y = 152, h = 112)
+      const tiles = [
+        {
+          label: "WEEKLY DISTANCE",
+          value: `${w.totalMiles.toFixed(1)} mi`,
+          sub: w.plannedTotalMiles > 0 ? `Goal: ${w.plannedTotalMiles} mi` : `${w.totalRunCount} runs logged`,
+          accent: "#38bdf8"
+        },
+        {
+          label: "AVG PACE",
+          value: w.avgPaceStr !== "--:--" ? `${w.avgPaceStr} /mi` : "--:--",
+          sub: `${w.totalRunCount} run${w.totalRunCount === 1 ? "" : "s"}`,
+          accent: "#fc4c02"
+        },
+        {
+          label: "MOVING TIME",
+          value: w.totalMovingSec > 0 ? formatDuration(w.totalMovingSec) : "--",
+          sub: w.totalElevation > 0 ? `⛰️ ${Math.round(w.totalElevation * 3.28084)} ft elev` : "Total active time",
+          accent: "#34d399"
+        }
+      ];
+
+      tiles.forEach((t, i) => {
+        const tx = 78 + i * 314;
+        drawRoundRectHelper(ctx, tx, 152, 294, 112, 16);
+        ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.font = "bold 14px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillStyle = t.accent;
+        ctx.fillText(t.label, tx + 20, 182);
+
+        ctx.font = "bold 36px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(t.value, tx + 20, 224);
+
+        ctx.font = "500 15px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillStyle = "#94a3b8";
+        ctx.fillText(t.sub, tx + 20, 249);
+      });
+
+      // 7-Day Breakdown List (y = 282 .. 958) — dynamically sized for split Tue/Thu workouts
+      const availH = 672;
+      const rowGap = 8;
+      const desiredHeights = w.days.map(d => {
+        if (d.individualRuns && d.individualRuns.length > 1) {
+          return 42 + Math.min(4, d.individualRuns.length) * 23 + 12;
+        }
+        return 76;
+      });
+      const totalDesired = desiredHeights.reduce((s, h) => s + h, 0) + (w.days.length - 1) * rowGap;
+      const scale = totalDesired > availH ? (availH - (w.days.length - 1) * rowGap) / desiredHeights.reduce((s, h) => s + h, 0) : 1;
+      const solidHeights = desiredHeights.map(h => Math.round(h * scale));
+
+      let rowY = 282;
+
+      w.days.forEach((d, idx) => {
+        const rowH = solidHeights[idx];
+        const hasSplits = d.individualRuns && d.individualRuns.length > 1;
+
+        drawRoundRectHelper(ctx, 78, rowY, 922, rowH, 14);
+        ctx.fillStyle = d.actualMiles > 0 ? "rgba(30, 41, 59, 0.72)" : "rgba(15, 23, 42, 0.55)";
+        ctx.fill();
+        ctx.strokeStyle = d.actualMiles > 0 ? "rgba(56, 189, 248, 0.25)" : "rgba(255, 255, 255, 0.06)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Status color bar on left edge
+        let barColor = "#475569";
+        if (d.statusClass === "hit") barColor = "#10b981";
+        else if (d.statusClass === "partial") barColor = "#f59e0b";
+        else if (d.statusClass === "missed") barColor = "#ef4444";
+        else if (d.actualMiles > 0) barColor = "#38bdf8";
+
+        drawRoundRectHelper(ctx, 78, rowY, 6, rowH, 3);
+        ctx.fillStyle = barColor;
+        ctx.fill();
+
+        // Day pill
+        ctx.font = "bold 20px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(d.shortDay, 104, rowY + 34);
+
+        ctx.font = "500 14px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillStyle = "#94a3b8";
+        ctx.fillText(formatShortDate(d.dateYMD), 104, rowY + 56);
+
+        if (hasSplits) {
+          // Header: workout type + total miles
+          ctx.font = "bold 19px -apple-system, BlinkMacSystemFont, sans-serif";
+          ctx.fillStyle = "#f8fafc";
+          ctx.fillText(d.shortWorkout, 210, rowY + 30);
+
+          ctx.textAlign = "right";
+          ctx.font = "bold 22px -apple-system, BlinkMacSystemFont, sans-serif";
+          ctx.fillStyle = "#ffffff";
+          ctx.fillText(`${d.actualMiles.toFixed(2)} mi total`, 974, rowY + 30);
+          ctx.textAlign = "left";
+
+          const stepH = Math.max(19, Math.floor((rowH - 40) / d.individualRuns.length));
+          d.individualRuns.slice(0, 4).forEach((r, rIdx) => {
+            const ry = rowY + 53 + rIdx * stepH;
+            ctx.font = "500 15px -apple-system, BlinkMacSystemFont, sans-serif";
+            ctx.fillStyle = "#cbd5e1";
+            const lbl = r.label.length > 36 ? r.label.slice(0, 35) + "…" : r.label;
+            ctx.fillText(`• ${lbl}`, 210, ry);
+
+            ctx.textAlign = "right";
+            ctx.font = "600 15px -apple-system, BlinkMacSystemFont, sans-serif";
+            ctx.fillStyle = "#38bdf8";
+            ctx.fillText(`${r.miles.toFixed(2)} mi @ ${r.paceStr}/mi`, 974, ry);
+            ctx.textAlign = "left";
+          });
+        } else {
+          // Middle: Workout type & planned description
+          ctx.font = "bold 20px -apple-system, BlinkMacSystemFont, sans-serif";
+          ctx.fillStyle = d.planned || d.actualMiles > 0 ? "#f8fafc" : "#64748b";
+          ctx.fillText(d.shortWorkout, 210, rowY + 34);
+
+          ctx.font = "500 15px -apple-system, BlinkMacSystemFont, sans-serif";
+          ctx.fillStyle = "#94a3b8";
+          let subLine = d.planned ? (d.planned.description || "") : (d.actualMiles > 0 ? "Unscheduled run" : "Rest & recovery");
+          if (subLine.length > 52) subLine = subLine.slice(0, 51) + "…";
+          ctx.fillText(subLine, 210, rowY + 56);
+
+          // Right: Actual miles & pace
+          ctx.textAlign = "right";
+          if (d.actualMiles > 0) {
+            ctx.font = "bold 24px -apple-system, BlinkMacSystemFont, sans-serif";
+            ctx.fillStyle = "#ffffff";
+            ctx.fillText(`${d.actualMiles.toFixed(2)} mi`, 974, rowY + 34);
+
+            ctx.font = "600 16px -apple-system, BlinkMacSystemFont, sans-serif";
+            ctx.fillStyle = "#38bdf8";
+            ctx.fillText(`${d.actualPaceStr} /mi`, 974, rowY + 56);
+          } else {
+            ctx.font = "600 18px -apple-system, BlinkMacSystemFont, sans-serif";
+            ctx.fillStyle = d.statusClass === "missed" ? "#f87171" : "#64748b";
+            ctx.fillText(d.planned ? (d.isPast ? "Missed" : `${d.targetMi.toFixed(1)} mi goal`) : "Rest", 974, rowY + 44);
+          }
+          ctx.textAlign = "left";
+        }
+
+        rowY += rowH + rowGap;
+      });
+
+      // Footer
+      ctx.font = "600 19px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillStyle = "#cbd5e1";
+      const athleteName = (appState.athlete && (appState.athlete.firstname || appState.athlete.lastname))
+        ? `${appState.athlete.firstname || ""} ${appState.athlete.lastname || ""}`.trim()
+        : "ShipShape Athlete";
+      ctx.fillText(`🏃 ${athleteName}`, 82, 996);
+
+      ctx.font = "500 17px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillStyle = "#64748b";
+      ctx.textAlign = "right";
+      ctx.fillText("ShipShape Marathon Tracker", 998, 996);
+      ctx.textAlign = "left";
+    }
+
+    function drawWeekShareCard(canvas, w, style = "story") {
+      if (style === "solid") {
+        drawWeekSolidCard(canvas, w);
+      } else {
+        drawWeekStoryOverlay(canvas, w);
+      }
+    }
+
+    function renderWeekShareDialogContent(w) {
+      const title = document.getElementById("weekCardDialogTitle");
+      const sub = document.getElementById("weekCardDialogSub");
+      const metricsEl = document.getElementById("weekCardDialogMetrics");
+      const canvas = document.getElementById("weekShareCanvas");
+      const img = document.getElementById("weekShareImagePreview");
+      if (!title || !metricsEl || !canvas || !img) return;
+
+      canvas.dataset.startYmd = w.startYMD;
+      title.textContent = `📅 ${w.weekTitle}`;
+      sub.textContent = `${w.rangeLabel} • ${w.totalMiles.toFixed(1)} mi across ${w.totalRunCount} run${w.totalRunCount === 1 ? "" : "s"}`;
+
+      const daysRowsHtml = w.days.map(d => {
+        const hasSplits = d.individualRuns && d.individualRuns.length > 1;
+        const rightStr = hasSplits
+          ? `<strong style="color:var(--blue);">${d.actualMiles.toFixed(2)} mi</strong> <span style="color:var(--text-muted);">(${d.individualRuns.length} runs)</span>`
+          : (d.actualMiles > 0
+            ? `<strong style="color:var(--blue);">${d.actualMiles.toFixed(2)} mi</strong> <span style="color:var(--text-muted);">@ ${d.actualPaceStr}/mi</span>`
+            : `<span style="color:var(--text-muted);">${d.planned ? (d.isPast ? "Missed" : `Goal: ${d.targetMi.toFixed(1)} mi`) : "Rest"}</span>`);
+        const splitsHtml = hasSplits
+          ? `<div style="padding:0.2rem 0 0.1rem 2.4rem; display:flex; flex-direction:column; gap:0.18rem;">
+              ${d.individualRuns.map(r => `
+                <div style="display:flex; justify-content:space-between; gap:0.5rem; font-size:0.74rem; color:var(--text-muted);">
+                  <span>• ${escapeHtml(r.label)}</span>
+                  <span><strong style="color:var(--text);">${r.miles.toFixed(2)} mi</strong> @ ${r.paceStr}/mi</span>
+                </div>
+              `).join("")}
+            </div>`
+          : "";
+        return `
+          <div style="padding:0.35rem 0.55rem; border-bottom:1px solid var(--border-subtle); font-size:0.8rem;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+              <div>
+                <strong style="display:inline-block; width:38px;">${d.shortDay}</strong>
+                <span>${escapeHtml(d.shortWorkout)}</span>
+                ${d.targetMi > 0 ? `<span style="color:var(--text-muted); font-size:0.72rem;"> (${d.targetMi.toFixed(1)} mi)</span>` : ""}
+              </div>
+              <div>${rightStr}</div>
+            </div>
+            ${splitsHtml}
+          </div>
+        `;
+      }).join("");
+
+      metricsEl.innerHTML = `
+        <div class="day-compare-grid">
+          <div class="day-compare-card" style="border-color: rgba(56, 189, 248, 0.4);">
+            <span class="stat-label" style="color:var(--blue);">Weekly Total</span>
+            <strong style="color:var(--blue);">${w.totalMiles.toFixed(1)} mi</strong>
+            <span class="stat-sub">${w.plannedTotalMiles > 0 ? `Goal: ${w.plannedTotalMiles} mi (${w.pct}%)` : `${w.totalRunCount} runs`}</span>
+          </div>
+          <div class="day-compare-card">
+            <span class="stat-label">Average Pace</span>
+            <strong>${w.avgPaceStr}/mi</strong>
+            <span class="stat-sub">${w.totalRunCount} run${w.totalRunCount === 1 ? "" : "s"}</span>
+          </div>
+          <div class="day-compare-card">
+            <span class="stat-label">Moving Time</span>
+            <strong>${formatDuration(w.totalMovingSec)}</strong>
+            <span class="stat-sub">${w.totalElevation > 0 ? `⛰️ ${Math.round(w.totalElevation * 3.28084)} ft elev` : "Total active time"}</span>
+          </div>
+        </div>
+        <div style="background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px; overflow:hidden; margin-bottom:0.5rem;">
+          ${daysRowsHtml}
+        </div>
+      `;
+
+      const style = appState.weekShareStyle || "story";
+      const wrap = document.getElementById("weekSharePreviewWrap");
+      if (wrap) wrap.style.maxWidth = style === "story" ? "280px" : "440px";
+      if (img) img.style.aspectRatio = style === "story" ? "750 / 1334" : "1 / 1";
+      document.querySelectorAll(".week-style-tab").forEach(b => {
+        b.classList.toggle("active", b.dataset.style === style);
+      });
+      drawWeekShareCard(canvas, w, style);
+      try {
+        img.src = canvas.toDataURL("image/png");
+      } catch (_) { }
+    }
+
+    window.changeWeekShareStyle = function (style) {
+      appState.weekShareStyle = style;
+      document.querySelectorAll(".week-style-tab").forEach(b => {
+        b.classList.toggle("active", b.dataset.style === style);
+      });
+      const hintEl = document.getElementById("weekShareHint");
+      const img = document.getElementById("weekShareImagePreview");
+      const wrap = document.getElementById("weekSharePreviewWrap");
+
+      if (style === "story") {
+        if (wrap) wrap.style.maxWidth = "280px";
+        if (img) img.style.aspectRatio = "750 / 1334";
+        if (hintEl) {
+          hintEl.innerHTML = "✨ <em>Transparent PNG (750×1334) — no logo, shows every day's workout, ready to overlay on your Instagram Story!</em>";
+        }
+      } else {
+        if (wrap) wrap.style.maxWidth = "440px";
+        if (img) img.style.aspectRatio = "1 / 1";
+        if (hintEl) {
+          hintEl.innerHTML = "🃏 <em>Standalone 1080×1080 square card with dark background and 7-day breakdown.</em>";
+        }
+      }
+
+      const canvas = document.getElementById("weekShareCanvas");
+      if (!canvas || !canvas.dataset.startYmd) return;
+      const data = getWeekRecapData(canvas.dataset.startYmd);
+      drawWeekShareCard(canvas, data, style);
+      if (img) {
+        try {
+          img.src = canvas.toDataURL("image/png");
+        } catch (_) { }
+      }
+    };
+
+    window.openWeekShareModal = function (startYMD, event) {
+      if (event) event.stopPropagation();
+      const dialog = document.getElementById("weekCardDialog");
+      if (!dialog) return;
+      const data = getWeekRecapData(startYMD);
+      renderWeekShareDialogContent(data);
+      dialog.showModal();
+    };
+
+    function showWeekShareToast(msg) {
+      const el = document.getElementById("weekShareToast");
+      if (!el) return;
+      el.textContent = msg;
+      el.style.display = "block";
+      clearTimeout(el._timer);
+      el._timer = setTimeout(() => {
+        el.style.display = "none";
+      }, 4500);
+    }
+
+    window.saveWeekCardToPhotos = async function () {
+      const canvas = document.getElementById("weekShareCanvas");
+      if (!canvas) return;
+      const startYmd = canvas.dataset.startYmd || "week";
+      const isStory = (appState.weekShareStyle || "story") === "story";
+      const filename = isStory ? `shipshape-week-story-${startYmd}.png` : `shipshape-week-card-${startYmd}.png`;
+
+      canvas.toBlob(async (blob) => {
+        if (!blob) return;
+        const file = new File([blob], filename, { type: "image/png" });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          try {
+            await navigator.share({
+              files: [file],
+              title: `ShipShape Weekly Recap - ${startYmd}`,
+              text: `ShipShape Weekly Recap: ${startYmd}`
+            });
+            showWeekShareToast("Share sheet opened! Tap 'Save Image' to store in Photos.");
+            return;
+          } catch (err) {
+            if (err.name === "AbortError") return;
+          }
+        }
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showWeekShareToast(`Saved ${filename} to Downloads!`);
+      }, "image/png");
+    };
+
+    window.downloadWeekCardImage = function () {
+      const canvas = document.getElementById("weekShareCanvas");
+      if (!canvas) return;
+      const startYmd = canvas.dataset.startYmd || "week";
+      const isStory = (appState.weekShareStyle || "story") === "story";
+      const filename = isStory ? `shipshape-week-story-${startYmd}.png` : `shipshape-week-card-${startYmd}.png`;
+
+      canvas.toBlob((blob) => {
+        if (!blob) return;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showWeekShareToast(`Downloaded ${filename}!`);
+      }, "image/png");
+    };
+
+    window.copyWeekCardImage = async function () {
+      const canvas = document.getElementById("weekShareCanvas");
+      if (!canvas) return;
+      try {
+        canvas.toBlob(async (blob) => {
+          if (!blob) return;
+          if (navigator.clipboard && window.ClipboardItem) {
+            await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+            showWeekShareToast("Weekly recap image copied to clipboard!");
+          } else {
+            showWeekShareToast("Clipboard image copy not supported on this browser. Use Download instead.");
+          }
+        }, "image/png");
+      } catch (err) {
+        showWeekShareToast("Could not copy image: " + err.message);
+      }
+    };
+
+    window.copyWeekCardText = async function () {
+      const canvas = document.getElementById("weekShareCanvas");
+      const startYmd = canvas ? canvas.dataset.startYmd : "";
+      const data = getWeekRecapData(startYmd);
+      const text = buildWeekTextSummary(data);
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+          showWeekShareToast("Weekly recap text copied to clipboard!");
+        } else {
+          showWeekShareToast("Clipboard access not available.");
+        }
+      } catch (err) {
+        showWeekShareToast("Could not copy text: " + err.message);
+      }
+    };
+
     async function triggerSync() {
       const btn = document.getElementById("btnSyncNow");
       if (btn) {
@@ -6197,6 +6981,12 @@
       if (dayCardDialog) {
         document.getElementById("btnCloseDayCardDialog").addEventListener("click", () => dayCardDialog.close());
         dayCardDialog.addEventListener("click", (e) => { if (e.target === dayCardDialog) dayCardDialog.close(); });
+      }
+
+      const weekCardDialog = document.getElementById("weekCardDialog");
+      if (weekCardDialog) {
+        document.getElementById("btnCloseWeekCardDialog").addEventListener("click", () => weekCardDialog.close());
+        weekCardDialog.addEventListener("click", (e) => { if (e.target === weekCardDialog) weekCardDialog.close(); });
       }
 
       // 1. Load local browser IndexedDB vault (seasons + cached Strava activities)
